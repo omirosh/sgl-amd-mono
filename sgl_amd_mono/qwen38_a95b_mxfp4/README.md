@@ -1,10 +1,10 @@
 # Qwen3.8-2.4T-A95B monokernel on gfx950
 
-This document describes `sgl_amd_mono/qwen38_a95b_mxfp4/`. It covers the K1, K2, `layer_block` and split launches, the
-files, the tests and the SGLang integration. SGLang uses the folder through the monokernel interface of RFC
-sgl-project/sglang#43949. K1 and K2 come from sgl-project/sglang#43516, which adapts them from vllm-project/vllm#60833.
-`layer_block` comes from vllm-project/vllm#67421 at 28f094565b. The split launch comes from vllm-project/vllm#67421 at
-28f094565b and vllm-project/vllm#67678 at ce476ce305.
+This document describes `sgl_amd_mono/qwen38_a95b_mxfp4/`. It covers the K1, K2, `layer_block`, split and wide
+launches, the files, the tests and the SGLang integration. SGLang uses the folder through the monokernel interface of
+RFC sgl-project/sglang#43949. K1 and K2 come from sgl-project/sglang#43516, which adapts them from
+vllm-project/vllm#60833. `layer_block` comes from vllm-project/vllm#67421 at 28f094565b. The split and wide launches
+come from vllm-project/vllm#67421 at 28f094565b and vllm-project/vllm#67678 at ce476ce305.
 
 ## 1. Scope
 
@@ -17,9 +17,9 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | checkpoint | `amd/Qwen3.8-2.4T-A95B-Quark-MXFP4`, with MXFP4 routed experts, a bf16 shared expert and bf16 GDN projections |
 | GPU and TP | gfx950 on MI355X, TP 8 |
 | SGLang steps | decode and NEXTN verify |
-| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert only. |
-| launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2. A verify step of 1 to 8 rows has 92, one K2 launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. |
-| other steps | SGLang's forward runs prefill, extend, the steps wider than 8 except 16, the steps of 16 rows without the fused shared expert, and the MTP draft model |
+| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert only. 32 for the wide launches, from `spec.WIDE`, with the fused shared expert only. |
+| launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2. A verify step of 1 to 8 rows has 92, one K2 launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. A step of 32 rows has 92, one wide launch for each decoder layer. |
+| other steps | SGLang's forward runs prefill, extend, the steps wider than 8 except 16 and 32, the steps of 16 and 32 rows without the fused shared expert, and the MTP draft model |
 
 | file | contents |
 | --- | --- |
@@ -31,12 +31,12 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | `gfx950/layout.py` | the TP8 shapes and the addresses of the MXFP4 expert tiles and scales, with no FlyDSL import |
 | `gfx950/_k3.py` | the Kimi-K3 helpers that K1 and K2 use, copied from sgl-project/sglang#43481 |
 | `gfx950/mono/` | `layer_block` (`blocks.py`, build key `LayerBuild`) and its stages, copied from vllm-project/vllm#67421 at 28f094565b. Only the interface changes: the mailboxes and the guard of `common/`, and the peer regions after those of K2. |
-| `gfx950/wide/` | the wide launches (`layer.py`, build key `LayerBuild`), their grid barriers (`grid.py`) and their stages, copied from vllm-project/vllm#67421 at 28f094565b and vllm-project/vllm#67678 at ce476ce305. They use `mono/ops.py` and `mono/layout.py`. The spec runs only the split launch of the `gdn` kind. The interface changes: each wait runs in `common.sync._spin` under the guard of `common/`, and the TP exchange is after the `layer_block` peer regions. The `gdn` kind reads SGLang's conv state layout (`[2560, 3]` for each slot, not vLLM's `[3, 2560]`), rounds each conv product to bf16 as SGLang's conv does, and can keep a bf16 SSM state (`state_bf16`). The input norm of a split launch reads the sum of the layer input and the residual before the bf16 rounding, as SGLang's `fused_add_rms_norm` and K1 do. |
+| `gfx950/wide/` | the wide launches (`layer.py`, build key `LayerBuild`), their grid barriers (`grid.py`) and their stages, copied from vllm-project/vllm#67421 at 28f094565b and vllm-project/vllm#67678 at ce476ce305. They use `mono/ops.py` and `mono/layout.py`. The spec runs the split launch of the `gdn` kind at 16 rows, and the `attn` and `gdn_back` kinds at 32 rows. The interface changes: each wait runs in `common.sync._spin` under the guard of `common/`, the TP exchange is after the `layer_block` peer regions, and the `attn` kind can read the gated core (`og=False`). The `gdn` kind reads SGLang's conv state layout (`[2560, 3]` for each slot, not vLLM's `[3, 2560]`), rounds each conv product to bf16 as SGLang's conv does, and can keep a bf16 SSM state (`state_bf16`). The input norm of a split launch reads the sum of the layer input and the residual before the bf16 rounding, as SGLang's `fused_add_rms_norm` and K1 do. |
 
 | test file | contents |
 | --- | --- |
-| `test/unit/test_qwen38_a95b_mxfp4_spec.py` | CPU tests of the registry entry, the widths, the config and model refusals, the rows that check mode compares, and the split build: its condition and its keys |
-| `test/kernels/test_qwen38_a95b_mxfp4_kernels.py` | the MXFP4 layout on the host, the activation quant on 1 GPU with `qwen38_a95b_mxfp4/check_quant.py`, K1 on 1 GPU with `qwen38_a95b_mxfp4/check_k1.py`, K2 on 8 GPUs with `qwen38_a95b_mxfp4/check_k2.py` and the split launch on 8 GPUs with `check_wide.py` |
+| `test/unit/test_qwen38_a95b_mxfp4_spec.py` | CPU tests of the registry entry, the widths, the config and model refusals, the rows that check mode compares, the split build: its condition and its keys, and the wide build: its condition, its keys, the router gates and the route of a step of 32 rows |
+| `test/kernels/test_qwen38_a95b_mxfp4_kernels.py` | the MXFP4 layout on the host, K1 on 1 GPU with `qwen38_a95b_mxfp4/check_k1.py`, K2 on 8 GPUs with `qwen38_a95b_mxfp4/check_k2.py` and the split launch on 8 GPUs with `check_wide.py` |
 | `test/kernels/qwen38_a95b_mxfp4/inputs.py` | random TP8 shards in SGLang's layouts, the inputs of the kernel checks |
 | `test/e2e/qwen38_a95b_mxfp4_server.py` | the server flags, the NEXTN flags in `NEXTN`, and the environment of the serving tests |
 | `test/e2e/test_qwen38_a95b_mxfp4_server.py` | the serving tests at TP8, with `TestMonokernelVerify` for NEXTN |
@@ -112,6 +112,25 @@ The split launch has no TP exchange. `layer_block` then reads the core output an
 row has a state index of 0 or less. The split launch writes no state for a pad row, and it writes a zero core row. A
 verify step of 16 rows runs SGLang's GDN, as a verify step of 1 to 8 rows does.
 
+A step of 32 rows, decode or verify, runs one wide launch for each decoder layer, after the SGLang attention block or
+GDN up to the input of `o_proj` or `out_proj`. A GDN layer runs the `gdn_back` kind, and a full-attention layer runs
+the `attn` kind. A wide launch has 256 CTAs of 256 threads and runs its stages as phases with grid barriers between
+them:
+
+1. `o_proj` or `out_proj` and its TP all-reduce. With an MXFP4 `out_proj`, `gdn_back` first quantizes the core rows to
+   MXFP4, as SGLang does.
+2. The residual add and the post-attention norm.
+3. The router, the route, the routed experts and the fused shared expert (expert 512), and the TP all-reduce.
+4. The residual add and the input norm of the next layer. The last layer applies the final norm instead.
+
+The launch leaves the residual and the normed rows in its scratch, at `res` and `x`. The next layer reads `x` as its
+input, so SGLang runs no input norm between two wide launches. For layer 0, SGLang runs the input norm on the
+embedding, and the forward copies the embedding to `res`. The logits processor gets a copy of the final `x`.
+
+The wide router reads the router gate and the shared-expert gate as one `[513, 8192]` matrix. The build copies the
+two weights into one tensor for each layer, and SGLang's two weights become views of it. Thus the build keeps no
+second copy.
+
 A K1 launch has the same grid as K2. The table gives its stages in order.
 
 | stage | CTAs | work |
@@ -131,18 +150,6 @@ time. It does this by default, and `SGLANG_ROCM_GDN_ONLINE_MXFP4=0` turns it off
   on CTAs 0 to 15.
 - The `oq` build of K2 reads the MXFP4 `out_proj`. Its `o_proj` stage quantizes the core rows to MXFP4 in the same way.
 
-Since [sglang#46059](https://github.com/sgl-project/sglang/pull/46059), SGLang also rotates the weights of these
-projections by Hadamard-32 at load time, by default. `SGLANG_ROCM_GDN_ONLINE_MXFP4_HADAMARD=0` turns the rotation off.
-A rotated weight needs the same rotation of each 1 x 32 block of the activation before its MXFP4 quant. Two more
-builds do this:
-
-- The `qh` build of K1 rotates the normed rows, then quantizes them. `in_proj_ba` reads the rows before the rotation.
-- The `oh` build of K2 and of `layer_block` rotates the core rows in the same way.
-
-The rotation adds in the order of `hadamard32_rotate` of [aiter#6734](https://github.com/ROCm/aiter/pull/6734), so the
-rotated bf16 values are the same as AITER's, bit for bit. A block lies on 4 adjacent lanes. Stages 1, 2 and 4 run in
-the lane, and stages 8 and 16 exchange values with the lanes `lane ^ 1` and `lane ^ 2`.
-
 ## 3. Hand-offs and guarded waits
 
 - Stages and ranks pass values through the tagged mailboxes of `common/sync.py`. Each value has a tag from the step
@@ -151,6 +158,11 @@ the lane, and stages 8 and 16 exchange values with the lanes `lane ^ 1` and `lan
   value that another rank still has to read.
 - `layer_block` has its own peer regions after the K2 regions and the guard flags of the same peer buffer. Thus a step
   of 16 rows and a step of 1 to 8 rows never use the same bytes. Both kernels use the same guard flags.
+- The TP exchange of the wide launches is after the `layer_block` regions, and it uses the same guard flags. A line
+  flag holds a tag from the step epoch and the layer, so no step has to clear it.
+- A wide launch also has grid barriers between its phases. Each barrier counts CTA arrivals in one of three slots of
+  its own sync buffer. A launch zeroes the slot of the next launch, so the buffer starts zeroed once, at the build.
+  All 256 CTAs must be resident at the same time.
 - K1 has no hand-off between ranks. Its stages use the same mailboxes, and each K1 wait is on a CTA of the same GPU.
 - A split launch has no hand-off between ranks either. Its grid barrier counts CTA arrivals in one of three slots of
   its own sync buffer. A launch zeroes the slot of the next launch, so the buffer starts zeroed once, at the build.
@@ -202,10 +214,9 @@ The spec also refuses these GDN settings, because K1 cannot run them:
   in place
 - an SSM state that is not f32 or bf16, or a conv state that is not bf16
 - an `in_proj_qkvz` or `out_proj` that is neither bf16 nor MXFP4
-- an MXFP4 `in_proj_qkvz` or `out_proj` whose quant method is not `AiterMxfp4OnlineLinearMethod` in a known state.
-  The known states are those of SGLang before [sglang#46059](https://github.com/sgl-project/sglang/pull/46059), and
-  those of [sglang#46059](https://github.com/sgl-project/sglang/pull/46059) at `7397386194` with and without the
-  rotation. A new flag of the quant method gives a refusal, because the kernels do not know its numbers.
+- an MXFP4 `in_proj_qkvz` or `out_proj` with the Hadamard-32 rotation of
+  [sglang#46059](https://github.com/sgl-project/sglang/pull/46059), or with another state of its quant method. K1 and
+  K2 do not rotate the activation. Set `SGLANG_ROCM_GDN_ONLINE_MXFP4_HADAMARD=0`.
 - other GDN weights that are not bf16, or an `A_log` that is not f32
 - a conv with a bias or without SiLU
 - a gated norm over less than a full head, without SiLU, or after the gate
@@ -213,18 +224,21 @@ The spec also refuses these GDN settings, because K1 cannot run them:
 The spec accepts a layer with a bf16 shared expert, or with a fused shared expert and 513 routed experts. It refuses a
 layer with neither.
 
-On each rank, `_build` makes two K1 launches for each CUDA graph width of 1 to 8 and each `in_proj_qkvz` format of the
-model: bf16, MXFP4 or rotated MXFP4. One K1 launch is for layer 0, which has no residual input. The other K1 launch is
-for the other GDN layers. `_build` also makes one K2 launch for each width of 1 to 8, each shared-expert layout and each
-`o_proj` or `out_proj` format of the model. When each layer has the fused shared expert, it makes one `layer_block`
-launch for the width 16 and each `o_proj` or `out_proj` format. Without the fused shared expert, a step of 16 rows runs
-SGLang's forward. With the fused shared expert, without speculative decoding, with 16 in the widths and with no rotated
-GDN projection, `_build` also makes the split launches: one for layer 0 and one for the other GDN layers, for each
-`in_proj_qkvz` format. It compiles them all before the first step. With the MXFP4 projections, K2 and `layer_block` run
-`oq` on the GDN layers, with `oh` when SGLang rotates them, and the bf16 build on the full-attention layers. Each layer
-runs the launch of its own format. The log shows "Qwen3.8 monokernel: N K1, M K2, L layer_block and S split launches
-(widths [...], decode) in T s". With speculative decoding, `_build` makes no K1 launch and no split launch, and the log
-shows "verify" instead of "decode". In the NEXTN test, each request has 4 rows, so the widths are 4, 8 and 16.
+On each rank, `_build` makes two K1 launches for each CUDA graph width of 1 to 8 and each `in_proj_qkvz` dtype of the
+model. One K1 launch is for layer 0, which has no residual input. The other K1 launch is for the other GDN layers.
+`_build` also makes one K2 launch for each width of 1 to 8, each shared-expert layout and each `o_proj` or `out_proj`
+dtype of the model. When each layer has the fused shared expert, it makes one `layer_block` launch for the width 16
+and each `o_proj` or `out_proj` dtype. Without the fused shared expert, a step of 16 rows runs SGLang's forward. With
+the fused shared expert, without speculative decoding and with 16 in the widths, `_build` also makes the split
+launches: one for layer 0 and one for the other GDN layers, for each `in_proj_qkvz` dtype. With the MXFP4 projections,
+K2 and `layer_block` run `oq` on the GDN layers and the bf16 build on the full-attention layers.
+When each layer has the fused shared expert, and the input, post-attention and final norms have one eps, `_build`
+also makes the wide launches of the width 32: one `attn` build and one `gdn_back` build for the `out_proj` dtype.
+Otherwise a step of 32 rows runs SGLang's forward. `_build` compiles all the launches before the first step.
+The log shows "Qwen3.8 monokernel: N K1, M K2, L layer_block, S split and W wide launches (widths [...], decode) in T
+s". With speculative decoding, `_build` makes no K1 launch and no split launch, and the log shows "verify" instead of
+"decode". In the NEXTN test,
+each request has 4 rows, so the widths are 4, 8 and 16.
 
 SGLang uses only the CUDA graph key of a step to choose between the monokernel and SGLang's forward. The key gives the
 width, which is the number of requests times the rows of each request. Thus each rank makes the same choice, and a
@@ -239,10 +253,7 @@ The unit tests run on CPU. Section 1 gives what they check.
 
 The kernel tests run K1 on 1 GPU, and K2, `layer_block` and the split launch on 8 GPUs, with random weights:
 
-- The MXFP4 quant of the activation in K1, K2 and `layer_block` gives the dequantized values of AITER's
-  `per_1x32_f4_quant_hip`, bit for bit, with and without `hadamard_rotate`. The rotation alone gives the bf16 values of
-  AITER's order, bit for bit. Each input has an outlier in every third block and a block of zeros.
-- Each build key compiles, with the plain and the rotated MXFP4 projections.
+- Each build key compiles.
 - The outputs of a row do not change with the other rows or with the width. At 16 rows, the outputs of a row do not
   change with the other rows or with the row of the probe.
 - At 16 rows, the outputs of `layer_block` agree with those of two 8-row `fse` K2 launches on the same rows: a cosine
@@ -265,13 +276,14 @@ does not compare that slot. Next to each K1 launch, check mode runs SGLang's inp
 same input and state rows. Then it restores the state rows for K1. It compares the core output, the residual, and the
 conv and SSM state rows. `k1.core.cosine`, `k1.conv.cosine` and `k1.state.cosine` must be at least 0.9999. Check mode
 compares a split launch as it compares K1, and the log names it `k1`.
+Next to each wide launch, check mode runs SGLang's tail on the same input, then SGLang's next norm on its output. It
+compares the normed rows `x` and the residual. On the rows that the wide launch and SGLang route to the same experts,
+`wide.out.cosine` must be at least 0.99.
 
 The e2e test runs K1 and K2 on decode steps of width 1 to 8, and SGLang's forward on wider steps. The decode server
 has no fused shared expert, so its steps of 16 rows also run SGLang's forward. It also runs GSM8K, measures the KL
 divergence of decode against prefill, runs check mode, and injects a fault on one rank. Check mode must log K1 and K2
-checks at 1, 3 and 8 rows. The e2e servers keep the MXFP4 projections and SGLang's default rotation, so K1 runs `qq`
-and K2 runs `oq`, with `qh` and `oh` on an SGLang with
-[sglang#46059](https://github.com/sgl-project/sglang/pull/46059). The first
+checks at 1, 3 and 8 rows. The e2e servers keep the MXFP4 projections, so K1 runs `qq` and K2 runs `oq`. The first
 check-mode test needs the SGLang log line "Online MXFP4 GDN in_proj_qkvz,out_proj: N" with N of at least 1. A second
 check-mode test runs with `--enforce-shared-experts-fusion`. It also needs the SGLang log line "Quantizing the BF16
 shared expert to MXFP4 while loading", because SGLang only warns when it does not fuse the shared expert. This test
@@ -285,12 +297,12 @@ server with the fused shared expert. Its verify steps have 4 to 16 rows. K2 serv
 
 ## 7. Limitations
 
-K1, K2, `layer_block` and the split launch run only with:
+K1, K2, `layer_block`, the split launch and the wide launches run only with:
 
 - the checkpoint `amd/Qwen3.8-2.4T-A95B-Quark-MXFP4`
 - TP 8 on gfx950
-- decode and NEXTN verify steps of width 1 to 8, and of width 16 with the fused shared expert. The split launch runs
-  only in decode steps of width 16.
+- decode and NEXTN verify steps of width 1 to 8, and of width 16 and 32 with the fused shared expert. The split launch
+  runs only in decode steps of width 16.
 - one chain of draft tokens for each request, with `--speculative-eagle-topk 1`
 - an f32 or bf16 SSM state and a bf16 conv state
 - `--enable-linear-replayssm` only with speculative decoding
