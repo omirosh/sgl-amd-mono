@@ -2,9 +2,10 @@
 layouts: the routed experts' fp4 tiles and e8m0 scales where K2 reads them (on
 the host); K1 on one GPU and K2 on 8 (``qwen38_a95b_mxfp4/check_k1.py``,
 ``check_k2.py``): every build key compiles, pad rows, the bf16 state, batch
-invariance, graph replay across widths and an injected wait fault; and the MXFP4
+invariance, graph replay across widths and an injected wait fault; the MXFP4
 activation quant, plain and with the sgl-project/sglang#46059 rotation, against
-AITER bit for bit (``check_quant.py``)."""
+AITER bit for bit (``check_quant.py``); and the split GDN launch of 16 rows on 8
+against K1 (``check_wide.py``)."""
 
 import subprocess
 import sys
@@ -132,6 +133,9 @@ class TestQwen38MoeK2(CustomTestCase):
             if rcs[-1]:
                 time.sleep(30)  # the GPUs of the stopped launch come free
         self.assertEqual(rcs, [0] * CHAIN_CASES)
+
+    def test_wide(self):
+        self.assertEqual(_run("check_wide.py", ranks=8), 0)
 
 
 if __name__ == "__main__":
