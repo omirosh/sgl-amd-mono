@@ -99,7 +99,8 @@ stop the models: the job fails, and the model jobs still run.
 only the models InferenceX still benchmarks (the "default" models of
 <https://inferencex.semianalysis.com/infx/inference>). An entry with `"pr": False`
 is not in it: a model InferenceX lists as deprecated (DeepSeek-V4-Pro, Kimi-K3,
-MiniMax-M3) or one whose checkpoint is not on the CI nodes. A dispatch with
+MiniMax-M3), one InferenceX does not benchmark (Qwen3.8-2.4T-A95B) or one whose
+checkpoint is not on the CI nodes. A dispatch with
 `models` still runs it, and the weekly run runs those it lists. Of the others:
 
 - a model whose own package code (`sgl_amd_mono/<pkg>/`) changed runs the
