@@ -25,7 +25,10 @@ stock rounding points (``wide_reference``):
   the chain;
 - fault: rank 3 stalls at its first wait (``stop=False``) in ``gdn_back`` at 32
   rows, with a deadline of 0.5 s and 5 s on the peers: rank 3 sets its deadline
-  word and its flag reaches every rank.
+  word and its flag reaches every rank;
+- ``--time`` (only this): the time of a ``gdn``, a ``gdn_back`` and an ``attn``
+  launch at 32 rows, MXFP4 GDN projections, with the fused and the bf16 shared
+  expert (``time_kinds``).
 
 The MoE is checked on the kernel's own MXFP4 input rows (``x4``): the
 reference's input differs from the kernel's in a few bf16 ulps, which flip MXFP4
@@ -35,6 +38,7 @@ codes; routes are compared as top-k sets within a tie margin
 
 import datetime
 import os
+import statistics
 import sys
 import time
 from dataclasses import replace
@@ -511,6 +515,128 @@ def check_front(fmt, rows=32, slots=40, fse=True):
     return [] if ok else [f"front ({rows} rows, {fmt}, {se} shared expert)"]
 
 
+def time_kinds(
+    fmt="mxfp4", fse=True, rows=32, layers=4, rounds=10, replays=20, slots=64
+):
+    """``--time``: one wide launch of each kind at ``rows`` rows, rank 0. A CUDA
+    graph runs a step of ``layers`` launches of one kind (the epoch add of
+    ``spec.py``, then the launches), and a round times ``replays`` replays back
+    to back; the median of ``rounds`` rounds, over the launches. Each launch
+    has its own weights and state, as a step's layers do: one layer's experts
+    (about 1.7 GB a rank) do not fit the last-level cache, a front's weights
+    and state would. ``gdn`` (the decode front, then the tail) minus
+    ``gdn_back`` (the tail on a given core) is the GDN front's time in the
+    launch. The router weights are random, so the rows pick about uniform
+    experts."""
+    qq = fmt != "bf16"
+    q4 = W.q4_of(fmt) if qq else "none"
+    se = "fused" if fse else "bf16"
+    arms = {
+        "gdn": [front_key(rows, fmt, 0, fse)]
+        + [replace(front_key(rows, fmt, 1, fse), next_q4=q4)] * (layers - 1),
+        "gdn_back": [key("gdn_back", rows, fmt, fse=fse)] * layers,
+        "attn": [key("attn", rows, "bf16", fse=fse)] * layers,
+    }
+    if not compile_keys(sorted({k for ks in arms.values() for k in ks}, key=repr)):
+        raise SystemExit("a rank failed to compile the timed keys")
+    shared, mine = gen(DEV, 5150), gen(DEV, 5200 + rank)
+    norms = [
+        (torch.randn(L.HIDDEN, generator=shared, device=DEV) * 0.1).to(BF)
+        for _ in range(2 * layers + 1)
+    ]
+    idx = (torch.randperm(slots - 1, generator=shared, device=DEV)[:rows] + 1).int()
+    emb = torch.randn(rows, L.HIDDEN, generator=shared, device=DEV).to(BF)
+    tails = [weights(shared, mine, "gdn_back", fmt, fse) for _ in range(layers)]
+    attns = [weights(shared, mine, "attn", fmt, fse) for _ in range(layers)]
+    fronts = []
+    for n in range(layers):
+        w1 = k1_weights(mine, qq)
+        conv, state = k1_state(mine, slots, bf16=qq)
+        fronts.append(
+            {
+                "emb": emb if n == 0 else 0,
+                "n_in": norms[2 * n],
+                "w_qkvz": w1["w_qkvz"],
+                "w_qkvz_s": w1.get("w_qkvzs", 0),
+                "w_ba": w1["w_ba"],
+                "w_conv": w1["conv_w"],
+                "a_log": w1["a_log"],
+                "dt_bias": w1["dt_bias"],
+                "gdn_norm": w1["norm_w"],
+                "conv_state": conv,
+                "conv_stride": conv.stride(0),
+                "ssm": state,
+                "ssm_stride": state.stride(0),
+                "st_idx": idx,
+            }
+        )
+    side = Side(rows, layers)
+    side.view("res", L.HIDDEN).copy_(emb)
+
+    def step(ks, ws, cores, front):
+        side.epoch[:1].add_(1)
+        for n, k in enumerate(ks):
+            side.run(
+                n,
+                k,
+                n,
+                cores[n],
+                ws[n],
+                norms[2 * n + 1],
+                norms[2 * n + 2],
+                fronts[n] if front else None,
+            )
+
+    t, bad = {}, []
+    try:
+        for name, ks in arms.items():
+            cols = L.ATTN_CORE if name == "attn" else L.VALUE_DIM
+            cores = [
+                None
+                if name == "gdn"
+                else torch.randn(rows, cols, generator=mine, device=DEV).to(BF)
+                for _ in ks
+            ]
+            args = (ks, attns if name == "attn" else tails, cores, name == "gdn")
+            step(*args)
+            torch.cuda.synchronize()
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                step(*args)
+            dist.barrier()
+            us = []
+            for _ in range(rounds):
+                e0 = torch.cuda.Event(enable_timing=True)
+                e1 = torch.cuda.Event(enable_timing=True)
+                e0.record()
+                for _ in range(replays):
+                    graph.replay()
+                e1.record()
+                torch.cuda.synchronize()
+                us.append(e0.elapsed_time(e1) * 1000 / (replays * layers))
+            words = errors(side.epoch)
+            if any(words.values()):
+                bad.append(f"{name}: guard error words {words}")
+                break
+            t[name] = (statistics.median(us), min(us), max(us))
+            del graph
+    finally:
+        side.close()
+    for b in bad:
+        print(f"[rank {rank}] time {fmt} {se}: {b}", flush=True)
+    ok = all_ok(not bad)
+    if ok:
+        parts = ", ".join(
+            f"{n} {m:.1f} us ({lo:.1f} to {hi:.1f})" for n, (m, lo, hi) in t.items()
+        )
+        log(
+            f"time ({rows} rows, {fmt} GDN projections, {se} shared expert, rank 0, the"
+            f" median of {rounds} rounds of {replays} replays of {layers} launches):"
+            f" {parts}; the GDN front in the launch {t['gdn'][0] - t['gdn_back'][0]:.1f} us"
+        )
+    return [] if ok else [f"time ({rows} rows, {fmt}, {se} shared expert)"]
+
+
 def check_fault(rows=32, fmt="mxfp4"):
     fault = dict(fault_site=1) if rank == 3 else {}
     k = key("gdn_back", rows, fmt, stop=False, **fault)
@@ -550,6 +676,15 @@ def check_fault(rows=32, fmt="mxfp4"):
 
 
 def main():
+    if "--time" in sys.argv[1:]:
+        fails = []
+        for fse in (True, False):
+            dist.barrier()
+            fails += time_kinds(fse=fse)
+        for f in fails:
+            log(f"FAIL {f}")
+        dist.destroy_process_group()
+        sys.exit(1 if fails else 0)
     fails = check_compile()
     for fse in (True, False):
         for rows in WIDTHS:
