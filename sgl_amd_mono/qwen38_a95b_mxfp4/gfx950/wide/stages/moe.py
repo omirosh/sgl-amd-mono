@@ -226,8 +226,9 @@ def router_weights(w_gate, fse: bool = True):
     return tiled.Bf16Weights(w_gate, router_rows(fse), HIDDEN)
 
 
-def router(g, gemm, w_gate, x, b, fse: bool = True):
-    """The router matrix's K-slice partials to `b.part`."""
+def router(g, gemm, w_gate, x, b, fse: bool = True, pending=None):
+    """The router matrix's K-slice partials to `b.part`. `pending`: the
+    first unit's weights (`tiled.issue_streamed`), or None."""
     plan = router_plan(fse)
     tiled.gemm_units(
         g.bid,
@@ -237,6 +238,7 @@ def router(g, gemm, w_gate, x, b, fse: bool = True):
         router_weights(w_gate, fse),
         plan,
         tiled.partial_epilogue(gemm, plan, b.part),
+        pending=pending,
     )
 
 
@@ -897,13 +899,13 @@ def major_combine(g, xch, b, rows: int, fse: bool = True):
 
 
 @traced
-def mlp(g, s: Shape, gemm, ml, x, w: Weights, b: Bufs, xch, end_phase):
+def mlp(g, s: Shape, gemm, ml, x, w: Weights, b: Bufs, xch, end_phase, pending=None):
     """The MoE of `x` ([rows, HIDDEN] bf16, its MXFP4 rows in `b.x4` /
     `b.x4s`) into exchange `xch`: every phase of `PHASES`,
     `end_phase(name)` after each but the last. `ml`: the `lds_struct`
-    view."""
+    view; `pending`: the router's first weights, or None."""
     lds = Lds(ml, lds_words(s))
-    router(g, gemm, w.w_gate, x, b, s.fse)
+    router(g, gemm, w.w_gate, x, b, s.fse, pending)
     end_phase(PHASES[0])
     route(g, b.part, b.route, s.rows, s.fse)
     if const_expr(not s.fse):
