@@ -162,6 +162,19 @@ class TestQwen38MoeK2(CustomTestCase):
     def test_wide32_trace(self):
         self.assertEqual(_run("check_wide32.py", "--time", "--trace", ranks=8), 0)
 
+    def _trace_router(self, splits):
+        args = ("--time", "--trace", f"--router-splits={splits}")
+        self.assertEqual(_run("check_wide32.py", *args, ranks=8), 0)
+
+    def test_wide32_trace_r21(self):
+        self._trace_router("21,11")
+
+    def test_wide32_trace_r14(self):
+        self._trace_router("14,8")
+
+    def test_wide32_trace_r7(self):
+        self._trace_router("7,4")
+
 
 @unittest.skipIf(_gfx950_gpus() < 8, "needs 8 gfx950 GPUs")
 class TestQwen38MoeD2(CustomTestCase):
