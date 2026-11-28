@@ -326,10 +326,14 @@ class Gemm(TraceInvariant):
     def operands(self, buf, t, koff):
         return [self.operand(buf, t, m, koff) for m in range(SLICES)]
 
-    def multiply(self, buf, a, acc, weights):
-        """`acc` plus the chunk in LDS buffer `buf` times the weight
-        operands `a` (`[mtile][slice]`)."""
-        return self.mma_tiles(acc, a, lambda t: self.operands(buf, t, weights.koff))
+    def multiply(self, buf, loaded, acc, weights):
+        """`acc` plus the chunk in LDS buffer `buf` times the weight loads
+        `loaded` (one a weight tile)."""
+        return self.mma_tiles(
+            acc,
+            lambda: [weights.operands(w) for w in loaded],
+            lambda t: self.operands(buf, t, weights.koff),
+        )
 
     def stage(self, source, weights, rows, first, count: int, i):
         """The activation and weight loads of chunk `first + min(i, count - 1)`."""
@@ -374,9 +378,10 @@ class Gemm(TraceInvariant):
                 loaded.append(
                     [weights.issue(r, first + i32(c + win), self.group) for r in rows]
                 )
-            a = [weights.operands(w) for w in loaded[c]]
             acc = self.mma_tiles(
-                acc, a, lambda t, c=c: self.operands_resident(c, count, t, weights.koff)
+                acc,
+                lambda c=c: [weights.operands(w) for w in loaded[c]],
+                lambda t, c=c: self.operands_resident(c, count, t, weights.koff),
             )
         lds_barrier()
         return acc
@@ -425,16 +430,19 @@ class Gemm(TraceInvariant):
             for m in range(SLICES)
         ]
 
-    def mma_tiles(self, acc, a, operands):
-        """`acc` plus the weight operands `a` (`[mtile][slice]`) times the B
-        operands `operands(t)` of each token tile; tile `t + 1`'s are read
-        while tile `t`'s MFMAs run."""
+    def mma_tiles(self, acc, weight_operands, operands):
+        """`acc` plus the weight operands `weight_operands()` (`[mtile][slice]`)
+        times the B operands `operands(t)` of each token tile; tile `t + 1`'s
+        are read while tile `t`'s MFMAs run. The weights convert after the
+        first reads are issued, under their LDS latency."""
         acc = [list(r) for r in acc]
         ops = operands(0)
         for t in range(self.tiles):
             ahead = operands(t + 1) if t + 1 < self.tiles else None
             if ahead is not None or t == 0:
                 sched_barrier()
+            if t == 0:
+                a = weight_operands()
             for m in range(SLICES):
                 for mt in range(len(acc)):
                     acc[mt][t] = mfma_bf16(a[mt][m], ops[m], acc[mt][t])
@@ -454,8 +462,7 @@ class Gemm(TraceInvariant):
             if c + depth < count:
                 nxt = c + depth
                 staged.append(self.stage(source, weights, rows, first, count, i32(nxt)))
-            a = [weights.operands(w) for w in staged[c][1]]
-            acc = self.multiply(i32(c % 2), a, acc, weights)
+            acc = self.multiply(i32(c % 2), staged[c][1], acc, weights)
             if c + 1 < count:
                 self.put(i32(1 - c % 2), staged[c + 1][0], source)
             lds_barrier()
@@ -481,8 +488,7 @@ def _gemm_loop(gemm, source, weights, rows, first, count):
         for j in range_constexpr(depth):
             c = g * i32(depth) + i32(j)
             buf = c % i32(2)
-            a = [weights.operands(w) for w in slots[j][1]]
-            acc = gemm.multiply(buf, a, acc, weights)
+            acc = gemm.multiply(buf, slots[j][1], acc, weights)
             gemm.put(i32(1) - buf, slots[(j + 1) % depth][0], source)
             sched_barrier()
             new = gemm.stage(source, weights, rows, first, count, c + i32(depth))
@@ -491,8 +497,7 @@ def _gemm_loop(gemm, source, weights, rows, first, count):
     base = count // depth * depth
     for j in range_constexpr(count % depth):
         buf = i32((base + j) % 2)
-        a = [weights.operands(w) for w in slots[j][1]]
-        acc = gemm.multiply(buf, a, acc, weights)
+        acc = gemm.multiply(buf, slots[j][1], acc, weights)
         if const_expr(j + 1 < count % depth):
             gemm.put(i32(1) - buf, slots[j + 1][0], source)
             lds_barrier()
