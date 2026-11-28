@@ -16,7 +16,8 @@ target-verify step (speculative decoding) runs K2 only, and a GDN layer runs
 SGLang's GDN up to out_proj's input there, except with K1v: on SGLang's compact
 ReplaySSM ring (``--enable-linear-replayssm-spec`` with a bf16 SSM state, the
 draft chain of 2 to 4 tokens), a verify step of up to 8 rows runs each GDN
-layer's front as K1 with ``spec`` = the draft tokens. It writes the ring records
+layer's front as K1 with ``spec`` = the draft tokens, and a verify step of 16
+rows as two such launches of 8 rows. It writes the ring records
 and the conv windows that SGLang's verify kernels write and no state, and
 SGLang's commit after the accept stays as it is (``gfx950/gdn.py``).
 ``SGLANG_AMD_MONO_K1V=0`` turns K1v off. SGLang's embedding, final norm and
@@ -811,7 +812,10 @@ class _Built:
         if s == WIDE:
             return self._wide_forward(input_ids, positions, forward_batch)
         decode = plan.key.forward_mode != "target_verify"
-        k1 = s in self.k1_widths and decode == (not self.k1v)
+        k1 = decode == (not self.k1v) and (
+            s in self.k1_widths
+            or (self.k1v and s == 2 * L.MAX_TOKENS and L.MAX_TOKENS in self.k1_widths)
+        )
         split = decode and s == ML.SPLIT_MAX and self.split is not None
         fb = (
             forward_batch
@@ -1031,28 +1035,43 @@ class _Built:
         qq, qh = _format(a.in_proj_qkvz)
         core = torch.empty(s, L.CORE, dtype=h.dtype, device=h.device)
         res_out = torch.empty_like(h)
-        gdn.gdn_pre(
-            self.k1_keys[s, residual is None, qq, qh],
-            hidden=h,
-            residual=residual,
-            res_out=res_out,
-            ln_w=layer.input_layernorm.weight,
-            w_qkvz=a.in_proj_qkvz.weight,
-            w_ba=a.in_proj_ba.weight,
-            conv_w=a.conv1d.weight,
-            conv_state=conv,
-            a_log=a.A_log,
-            dt_bias=a.dt_bias,
-            norm_w=a.norm.weight,
-            rstate=temporal,
-            st_idx=idx,
-            core=core,
-            scratch=self.k1_scratch[s],
-            epoch=self.epoch,
-            layer=i,
-            w_qkvzs=a.in_proj_qkvz.weight_scale if qq else None,
-            ring=ring,
-        )
+        # a 16-row verify step: two launches of 8 rows, each on its own requests;
+        # the second takes a tag slot past the layers' so the scratch's flags of
+        # the first never pass its polls
+        w = min(s, L.MAX_TOKENS)
+        assert i < gdn.TAG_SLOTS // 2
+        for part in range(s // w):
+            rows = slice(part * w, (part + 1) * w)
+            rq = rows
+            if ring is not None:
+                rq = slice(part * w // self.k1v, (part + 1) * w // self.k1v)
+            gdn.gdn_pre(
+                self.k1_keys[w, residual is None, qq, qh],
+                hidden=h[rows],
+                residual=None if residual is None else residual[rows],
+                res_out=res_out[rows],
+                ln_w=layer.input_layernorm.weight,
+                w_qkvz=a.in_proj_qkvz.weight,
+                w_ba=a.in_proj_ba.weight,
+                conv_w=a.conv1d.weight,
+                conv_state=conv,
+                a_log=a.A_log,
+                dt_bias=a.dt_bias,
+                norm_w=a.norm.weight,
+                rstate=temporal,
+                st_idx=idx[rq],
+                core=core[rows],
+                scratch=self.k1_scratch[w],
+                epoch=self.epoch,
+                layer=i + part * (gdn.TAG_SLOTS // 2),
+                w_qkvzs=a.in_proj_qkvz.weight_scale if qq else None,
+                ring=None
+                if ring is None
+                else ring._replace(
+                    ring_indices=ring.ring_indices[rq],
+                    conv_window_indices=ring.conv_window_indices[rq],
+                ),
+            )
         if check_batch is not None and ring is None:
             got = check.k1_outputs(core, res_out, conv, temporal, idx[:s])
             check.compare("k1", layer.layer_id, s, ref, got)
