@@ -53,7 +53,10 @@ class _Lm(torch.nn.Module):
         self.pre_fc_norm_embedding = lambda x: x * 2
         self.pre_fc_norm_hidden = lambda x: x * 3
         self.fc = lambda x: (x[:, :D] - x[:, D:], None)
-        layer = SimpleNamespace(input_layernorm=lambda x: x + 1)
+        layer = SimpleNamespace(
+            input_layernorm=lambda x: x + 1,
+            rotary_emb=SimpleNamespace(mrope_section=[11, 11, 10]),
+        )
         self.model = SimpleNamespace(
             layers=[layer],
             start_layer=0,
@@ -150,14 +153,17 @@ def test_the_draft_wrapper_runs_k2_on_the_draft_steps(
     lm = _Lm()
     draft, calls = _draft(lm, monkeypatch)
     fb = _step(mode, R, rows)
+    pos = torch.arange(rows) + 100
     out = (
-        lm.forward(input_ids=fb.input_ids, positions="p", forward_batch=fb)
+        lm.forward(input_ids=fb.input_ids, positions=pos, forward_batch=fb)
         if as_kwarg
-        else lm.forward(fb.input_ids, "p", fb)
+        else lm.forward(fb.input_ids, pos, fb)
     )
     want, residual = _sglang(fb)
     assert torch.equal(out, want) and lm.ran == []
-    assert [c[0] for c in calls] == ["core", "k2"] and calls[0][1] == "p"
+    assert [c[0] for c in calls] == ["core", "k2"]
+    # the text position on the 3 mrope axes, a view: the target's Triton rope
+    assert torch.equal(calls[0][1], pos.expand(3, -1)) and calls[0][1].stride(0) == 0
     # K2 at the step's rows, the fc output as the residual, eager: no check batch
     assert calls[1][1:3] == (0, rows) and torch.equal(calls[1][3], residual)
     assert calls[1][4] is None
@@ -169,7 +175,17 @@ def test_a_captured_draft_extend_puts_the_target_rows_in_a_slot(monkeypatch):
     lm = _Lm()
     _draft(lm, monkeypatch)
     fb = _step("DRAFT_EXTEND_V2", 2, 8, hidden_rows=6)
-    assert torch.equal(lm.forward(fb.input_ids, "p", fb), _sglang(fb)[0])
+    assert torch.equal(lm.forward(fb.input_ids, torch.arange(8), fb), _sglang(fb)[0])
+
+
+@pytest.mark.parametrize("section", [None, []], ids=["no-mrope", "empty-section"])
+def test_a_draft_without_mrope_keeps_its_positions(monkeypatch, section):
+    lm = _Lm()
+    lm.model.layers[0].rotary_emb = SimpleNamespace(mrope_section=section)
+    _, calls = _draft(lm, monkeypatch)
+    fb, pos = _step("DECODE", 2, 2), torch.arange(2)
+    lm.forward(fb.input_ids, pos, fb)
+    assert calls[0][1] is pos
 
 
 @pytest.mark.parametrize("capturing", [False, True], ids=["eager", "capture"])
@@ -179,7 +195,7 @@ def test_check_mode_compares_an_eager_step(monkeypatch, capturing):
     lm = _Lm()
     _, calls = _draft(lm, monkeypatch)
     fb = _step("DECODE", 2, 2)
-    lm.forward(fb.input_ids, "p", fb)
+    lm.forward(fb.input_ids, torch.arange(2), fb)
     assert calls[1][4] is (None if capturing else fb)
 
 
@@ -230,7 +246,7 @@ def test_the_runtimes_forward_wraps_the_draft_wrapper(monkeypatch):
     runtime._install_forward(**kw)
     for mode, R, rows in TAKEN:
         fb = _step(mode, R, rows)
-        lm.forward(fb.input_ids, "p", fb)
+        lm.forward(fb.input_ids, torch.arange(rows), fb)
     assert [c[2] for c in calls if c[0] == "k2"] == [r for *_, r in TAKEN]
     assert lm.ran == []
 
@@ -257,6 +273,7 @@ def test_the_build_keys_k2_at_one_to_eight_rows(monkeypatch, caplog, fse):
     lm.model.layers[0] = SimpleNamespace(
         input_layernorm=SimpleNamespace(weight=torch.zeros(1)),
         post_attention_layernorm=SimpleNamespace(variance_epsilon=1e-6),
+        rotary_emb=SimpleNamespace(mrope_section=[11, 11, 10]),
         o_proj=o_proj,
         mlp=mlp,
     )
@@ -269,3 +286,38 @@ def test_the_build_keys_k2_at_one_to_eight_rows(monkeypatch, caplog, fse):
     assert sorted(draft.k2_scratch) == list(range(1, 9))
     assert draft.peer == "peer" and "forward" in lm.__dict__
     assert f"fused shared expert {'on' if fse else 'off'}" in caplog.text
+
+
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="the Triton rope runs on a GPU"
+)
+@pytest.mark.parametrize("interleaved", [False, True], ids=["sections", "interleaved"])
+def test_the_triton_rope_of_the_expanded_positions_is_the_1d_rope(interleaved):
+    # the draft step's rope: SGLang's fused Triton mrope on the stride-0 view
+    # against SGLang's native rope of the 1-D positions, Qwen3.8's attention head
+    # (256, a quarter rotary) and one rank's heads
+    from sglang.srt.layers.rotary_embedding.mrope import MRotaryEmbedding
+    from sglang.srt.server_args import ServerArgs, set_global_server_args_for_scheduler
+
+    set_global_server_args_for_scheduler(ServerArgs(model_path="dummy"))
+    rope = MRotaryEmbedding(
+        head_size=256,
+        rotary_dim=64,
+        max_position_embeddings=1 << 18,
+        base=10_000_000,
+        is_neox_style=True,
+        dtype=torch.bfloat16,
+        mrope_section=[11, 11, 10],
+        mrope_interleaved=interleaved,
+    ).cuda()
+    g = torch.Generator(device="cuda").manual_seed(0)
+    pos = torch.randint(0, 1 << 18, (8,), device="cuda", generator=g)
+    q = torch.randn(8, 8 * 256, device="cuda", dtype=torch.bfloat16, generator=g)
+    k = torch.randn(8, 256, device="cuda", dtype=torch.bfloat16, generator=g)
+    rope._match_cos_sin_cache_dtype(q)
+    want = rope.forward_native(pos, q.clone(), k.clone())
+    got = rope.forward_triton(pos.expand(3, -1), q.clone(), k.clone())
+    for w, x in zip(want, got):
+        w, x = w.to(x.dtype).view(8, -1, 256), x.view(8, -1, 256)
+        assert torch.equal(w[..., 64:], x[..., 64:])  # the unrotated dims
+        torch.testing.assert_close(x[..., :64], w[..., :64], atol=2e-2, rtol=1e-2)

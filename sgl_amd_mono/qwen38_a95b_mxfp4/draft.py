@@ -22,6 +22,11 @@ the input norm, the attention, the final norm and the logits. The attention writ
 the draft's KV cache as on SGLang's path and K2 keeps no state, so every other step
 (more rows, input embeddings, no hidden states) runs SGLang's forward. The weights
 are SGLang's, read in place; the draft has its own guard block and peer buffer.
+
+The draft gets 1-D positions (the target, Qwen3.8's mrope positions), and SGLang's
+mrope runs a 1-D position as its native torch rope, about 20 kernels a step. A
+routed step gives the rope the same text position on the 3 mrope axes (a stride-0
+view), so it runs the target's fused Triton rope; the rotation is the same.
 Check mode (``SGLANG_AMD_MONO_CHECK``, eager) compares each routed K2 with SGLang's
 tail on the same input, as for a target layer ("k2", layer 0). Fault injection arms
 the target's launches only.
@@ -88,7 +93,9 @@ SGLANG_READS = {
         "norm",
         "input_layernorm",
         "post_attention_layernorm",
+        "rotary_emb",
     ),
+    "srt/layers/rotary_embedding/mrope.py": ("mrope_section",),
     "srt/model_executor/forward_batch_info.py": (
         "spec_info",
         "forward_mode",
@@ -123,6 +130,9 @@ class _Draft:
         self.k2_keys, self.k2_scratch = k2_keys, k2_scratch
         self.epoch, self.peer = epoch, peer
         self.widths = {w for w, *_ in k2_keys}
+        m = lm.model
+        rope = m.layers[m.start_layer].rotary_emb
+        self.mrope = bool(getattr(rope, "mrope_section", None))
         self.check_layers = os.environ.get("SGLANG_AMD_MONO_CHECK") == "1"
         self.seen: set = set()
 
@@ -164,6 +174,8 @@ class _Draft:
             if self.check_layers and not torch.cuda.is_current_stream_capturing()
             else None
         )
+        if self.mrope and positions.ndim == 1:
+            positions = positions.expand(3, -1)
         self.epoch[:1].add_(1)
         core = self._core(layer, positions, layer.input_layernorm(h), fb)
         out, res = self._k2(0, layer, core, h, s, check)
