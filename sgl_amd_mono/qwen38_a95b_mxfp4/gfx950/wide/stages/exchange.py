@@ -22,7 +22,9 @@ the `gather`. A link carries an eighth of the tensor each way, two hops.
 Each payload dword is stored next to the use's tag, a (value, tag) pair a
 64-bit half of a 16-byte store (as `tagged.put`, over the peer links); a
 reader re-loads the pairs it needs until every tag is the use's. A hop then
-has no store drain, no flag and no payload load after a poll.
+has no store drain, no flag and no payload load after a poll. A line's pairs
+are two halves of `LINE_DWORDS` words: half `h` holds dwords `2 h, 2 h + 1`
+of each lane's four, so each store of a wave writes one contiguous half.
 
 A rank's mailbox (uncached, peer-mapped): a region per (exchange kind of a
 layer, mode, layer parity), a row per source rank in each, sized for the
@@ -129,13 +131,12 @@ class Exchange(TraceInvariant):
         return local * fx.Int32(self.lpg) + blk
 
     def _word(self, src, group, token, seg):
-        """The first pair word of `src`'s four dwords of `token`, segment
-        `seg` of its group's line."""
+        """The word of half 0 of `src`'s four dwords of `token`, segment
+        `seg` of its group's line; half 1 is `LINE_DWORDS` words on."""
         blk = fx.Int32(token) // fx.Int32(TOKENS)
-        at = self.line(group, blk) * fx.Int32(LINE_DWORDS) + (
-            fx.Int32(token) % fx.Int32(TOKENS)
-        ) * fx.Int32(32)
-        return self._row(src) + (at + fx.Int32(seg) * 4) * fx.Int32(PAIR)
+        line = self.line(group, blk) * fx.Int32(LINE_DWORDS * PAIR)
+        at = (fx.Int32(token) % fx.Int32(TOKENS)) * fx.Int32(32) + fx.Int32(seg) * 4
+        return self._row(src) + line + at
 
     def dests(self, group):
         """`(base, live)` of every rank this rank pushes `group` to (live
@@ -167,7 +168,7 @@ class Exchange(TraceInvariant):
             ok = live if to is None else (to if live is None else to & live)
             if const_expr(ok is None):
                 for h in range_constexpr(2):
-                    st(base, at + 4 * h, pairs[h], cm=CM_SYS)
+                    st(base, at + LINE_DWORDS * h, pairs[h], cm=CM_SYS)
             else:
                 _st_if(base, at, pairs, ok)
 
@@ -179,7 +180,7 @@ class Exchange(TraceInvariant):
 def _st_if(base, at, pairs, ok):
     if ok:
         for h in range_constexpr(len(pairs)):
-            st(base, at + 4 * h, pairs[h], cm=CM_SYS)
+            st(base, at + LINE_DWORDS * h, pairs[h], cm=CM_SYS)
 
 
 @traced
@@ -195,7 +196,7 @@ def poll(g, ex, group, token, segs):
         words = []
         for at in ats:
             for h in range_constexpr(2):
-                w = ld_i32x4(own, at + 4 * h, cm=CM_SYS)
+                w = ld_i32x4(own, at + LINE_DWORDS * h, cm=CM_SYS)
                 words += [w[e] for e in range(4)]
         return fx.Vector.from_elements(words, fx.Int32)
 
