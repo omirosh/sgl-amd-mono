@@ -336,8 +336,14 @@ class Gemm(TraceInvariant):
         )
 
     def stage(self, source, weights, rows, first, count: int, i):
-        """The activation and weight loads of chunk `first + min(i, count - 1)`."""
-        chunk = first + (i < i32(count)).select(i, i32(count - 1))
+        """The activation and weight loads of step `min(i, count - 1)`: chunk
+        `first + (step + rot) % count`, where `rot` follows the unit's row
+        group, so the units do not all read one offset of their row groups
+        at a time (each 16-row group of the shuffled MXFP4 layout is one
+        block)."""
+        step = (i < i32(count)).select(i, i32(count - 1))
+        rot = rows[0] // i32(ROWS) % i32(count)
+        chunk = first + (step + rot) % i32(count)
         xs = self.fill(source, chunk)
         return xs, [weights.issue(r, chunk, self.group) for r in rows]
 
