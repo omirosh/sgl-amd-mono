@@ -539,10 +539,16 @@ def build(key: LayerBuild):
                 if const_expr(key.trace):
                     end_phase(gemm_name)
                 reduce(push)
-                combine(read, n_post, "plain")
+                # the router's first weights before the combine's poll: they
+                # arrive while it waits, not in the barrier after it
                 rw = moe.router_weights(w_gate, shape.fse)
                 router = first_weights(rw, moe.router_plan(shape.fse))
-                mlp_half(end_phase("combine" if key.trace else name, router))
+                early = None
+                if const_expr(router is not None):
+                    early = router()
+                combine(read, n_post, "plain")
+                end_phase("combine" if key.trace else name)
+                mlp_half(early)
 
             if const_expr(key.kind == "gdn"):
                 w = gdn.Bufs(
