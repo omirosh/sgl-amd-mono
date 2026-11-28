@@ -796,10 +796,11 @@ def out_weights(w_out, w_out_s, fmt: str, shuffled: bool, k: int = VALUE_DIM):
     return tiled.Fp4Weights(w_out, w_out_s, HIDDEN, k, shuffled)
 
 
-def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int):
+def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int, pending=None):
     """`source @ weights.T` (K = `k`) to the exchange `xch`: each
     64-column group's last arriving unit sums its slices into the LDS
-    `tile` and pushes the group's lines."""
+    `tile` and pushes the group's lines. `pending`: the first unit's
+    weights (`tiled.issue_streamed`), or None."""
     plan = out_plan(k)
 
     def finish(group, first, lane, acc):
@@ -811,4 +812,6 @@ def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int):
         fx.barrier()
 
     epilogue, after = tiled.fold(g, gemm, plan, part, fold0, finish, done)
-    tiled.gemm_units(g.bid, BLOCKS, gemm, source, weights, plan, epilogue, after)
+    tiled.gemm_units(
+        g.bid, BLOCKS, gemm, source, weights, plan, epilogue, after, pending
+    )

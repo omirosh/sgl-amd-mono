@@ -440,10 +440,16 @@ def build(key: LayerBuild):
 
             def end_phase(name, issue=None):
                 """The phase's grid barrier; `issue()` (the next phase's first
-                weights, a split launch's) runs inside it, its result returned."""
+                weights) runs inside it, its result returned."""
                 out = grid_sync(g, issue)
                 stamp(name)
                 return out
+
+            def first_weights(weights, plan):
+                """The `issue` of `end_phase` for a streamed GEMM after it."""
+                if const_expr(gemm.resident):
+                    return None
+                return lambda: tiled.issue_streamed(bid, tid, weights, plan)
 
             stamp("start")
             tag0 = ep * TAG_LAYERS + layer * 2
@@ -480,7 +486,7 @@ def build(key: LayerBuild):
                 combine(None, n_in, _q4(key.first_q4), first=True)
                 end_phase("first_combine")
 
-            def mlp_half():
+            def mlp_half(pending=None):
                 mw = moe.Weights(w_gate, w13, w13s, w2, w2s, w_sd)
                 b = moe.Bufs(
                     part=scr.part,
@@ -490,7 +496,7 @@ def build(key: LayerBuild):
                 )
                 push, read = all_reduce(MLP)
                 ml = ph.moe.peek()
-                moe.mlp(g, shape, gemm, ml, scr.x, mw, b, push, end_phase)
+                moe.mlp(g, shape, gemm, ml, scr.x, mw, b, push, end_phase, pending)
                 if const_expr(key.trace):
                     end_phase(moe.PHASES[-1])
                 reduce(push)
@@ -506,16 +512,20 @@ def build(key: LayerBuild):
                     if const_expr(key.trace):
                         end_phase("qkv_proj")
 
-            def back(weights, source, k, name="out+allreduce+combine"):
+            def back(weights, source, k, name="out+allreduce+combine", pending=None):
+                """The out GEMM (`pending`: its first weights) to the MLP."""
                 push, read = all_reduce(ATTN)
                 tile = ex_.GroupTile(gl.aux.ptr, S)
-                gdn.out(g, gemm, weights, source, scr.part, tile, push, k, FOLD_OUT)
+                gdn.out(
+                    g, gemm, weights, source, scr.part, tile, push, k, FOLD_OUT, pending
+                )
                 if const_expr(key.trace):
                     end_phase(name.removesuffix("+allreduce+combine"))
                 reduce(push)
                 combine(read, n_post, "plain")
-                end_phase("allreduce+combine" if key.trace else name)
-                mlp_half()
+                rw = moe.router_weights(w_gate, shape.fse)
+                router = first_weights(rw, moe.router_plan(shape.fse))
+                mlp_half(end_phase("allreduce+combine" if key.trace else name, router))
 
             if const_expr(key.kind == "gdn"):
                 w = gdn.Bufs(
@@ -573,11 +583,11 @@ def build(key: LayerBuild):
                     # the first unit's state, in the barrier's wait
                     h = end_phase("gdn_proj+conv", lambda: gdn.recur_first(g, b, S))
                     gdn.recur(g, w, b, aux_f32, S, key.gdn_eps, core_of(key), h)
-                    end_phase("gdn_recur")
+                    po = end_phase("gdn_recur", first_weights(out_w, gdn.out_plan()))
                     source: tiled.Source = tiled.Source(scr.core, VALUE_DIM)
                     if const_expr(key.out != "bf16"):
                         source = tiled.Mx4Source(scr.core, scr.core_s, VALUE_DIM)
-                    back(out_w, source, VALUE_DIM)
+                    back(out_w, source, VALUE_DIM, pending=po)
             if const_expr(key.kind == "gdn_back"):
                 out_w = gdn.out_weights(w_out, w_out_s, key.out, key.out_shuffled)
                 if const_expr(key.out == "bf16"):
@@ -585,11 +595,12 @@ def build(key: LayerBuild):
                 else:
                     b = gdn.Bufs(core=scr.core, core_s=scr.core_s)
                     gdn.quant_core(g, core_out, b, S, core_of(key))
-                    end_phase("core_quant")
+                    po = end_phase("core_quant", first_weights(out_w, gdn.out_plan()))
                     back(
                         out_w,
                         tiled.Mx4Source(scr.core, scr.core_s, VALUE_DIM),
                         VALUE_DIM,
+                        pending=po,
                     )
             if const_expr(key.kind == "attn" and key.split):
                 out = norm.Out(scr.res, scr.x, scr.x4, scr.x4s, None)

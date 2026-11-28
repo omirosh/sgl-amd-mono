@@ -13,9 +13,9 @@ ahead. The step's rows are the N dimension of `v_mfma_f32_16x16x32_bf16`:
 `ceil(S / 16)` token tiles reuse each weight load, and the staged
 activations never grow past two chunks. Up to `RESIDENT_MAX` rows a unit
 instead stages its whole K slice of the real rows once and keeps every
-chunk's weights in flight, with no barrier per chunk (`Gemm._resident`);
-its first weights may be issued before the phase's grid wait (`pending`,
-`issue_unit`).
+chunk's weights in flight, with no barrier per chunk (`Gemm._resident`).
+At both kinds of width a unit's first weights may be issued before the
+phase's grid wait (`pending`: `issue_unit`, `issue_streamed`).
 
 The MFMA operand ABI (explicit, it is the instruction's): lane `l` of a wave
 holds weight row `l % 16` and, for K slice `m` (0..3) of a chunk, the 8
@@ -375,22 +375,26 @@ class Gemm(TraceInvariant):
                 acc[mt][t] = mfma_f4(data, codes, acc[mt][t], fx.Int32(code), sc)
         return acc
 
-    def stage(self, source, weights, rows, first, count: int, i):
-        """The activation and weight loads of chunk `first + min(i, count - 1)`."""
-        chunk = first + (i < i32(count)).select(i, i32(count - 1))
+    def stage(self, source, weights, rows, first, count: int, i, loaded=None):
+        """The activation and weight loads of streamed step `i`
+        (`stream_chunk`); `loaded`: the step's weights already in flight."""
+        chunk = stream_chunk(first, i32(count), i)
         xs = self.fill(source, chunk)
+        if loaded is not None:
+            return xs, loaded
         return xs, [weights.issue(r, chunk, self.group) for r in rows]
 
     def run(self, source, weights, rows, first, count: int, pending=None):
         """Accumulate chunks `first .. first + count` (a trace-time count) into
         one accumulator per (weight tile, token tile); `rows`: the lane's
-        weight row of each weight tile. `pending`: at a resident width the
-        unit's weights already in flight (`issue_chunks`), or None."""
+        weight row of each weight tile. `pending`: the unit's first weights
+        already in flight (`issue_unit` at a resident width, else
+        `issue_streamed`), or None."""
         if self.resident:
             return self._resident(source, weights, rows, first, count, pending)
         if count <= UNROLL:
-            return self._unrolled(source, weights, rows, first, count)
-        return _gemm_loop(self, source, weights, rows, first, count)
+            return self._unrolled(source, weights, rows, first, count, pending)
+        return _gemm_loop(self, source, weights, rows, first, count, pending)
 
     # resident stage: row ``token`` of the real rows at ``token *
     # resident_stride(count)`` words, its K slice contiguous
@@ -489,13 +493,14 @@ class Gemm(TraceInvariant):
             ops = ahead
         return acc
 
-    def _unrolled(self, source, weights, rows, first, count: int):
+    def _unrolled(self, source, weights, rows, first, count: int, pending=None):
         depth = min(DEPTH, count)
         f4 = native(source, weights)
         acc = [[zeros(4) for _ in range(self.tiles)] for _ in rows]
         staged = []
         for i in range(depth):
-            staged.append(self.stage(source, weights, rows, first, count, i32(i)))
+            pre = None if pending is None else pending[i]
+            staged.append(self.stage(source, weights, rows, first, count, i32(i), pre))
             sched_barrier()
         self.put(i32(0), staged[0][0], source, f4)
         lds_barrier()
@@ -511,7 +516,7 @@ class Gemm(TraceInvariant):
 
 
 @traced
-def _gemm_loop(gemm, source, weights, rows, first, count):
+def _gemm_loop(gemm, source, weights, rows, first, count, pending=None):
     """`Gemm.run` for a long K, unrolled by `depth`: slot `j` holds the
     loads of chunk `c + j`; once chunk `c` has multiplied and chunk `c +
     1`'s activations are staged, its slot is re-issued with chunk `c +
@@ -523,7 +528,8 @@ def _gemm_loop(gemm, source, weights, rows, first, count):
     acc = [[zeros(4) for _ in range(gemm.tiles)] for _ in rows]
     slots = []
     for i in range_constexpr(depth):
-        slots.append(gemm.stage(source, weights, rows, first, count, i32(i)))
+        pre = None if pending is None else pending[i]
+        slots.append(gemm.stage(source, weights, rows, first, count, i32(i), pre))
         sched_barrier()  # chunk by chunk: the loop's waits count in issue order
     gemm.put(i32(0), slots[0][0], source, f4)
     lds_barrier()
@@ -598,6 +604,28 @@ def issue_chunks(weights, rows, first, count: int, group):
     `rows` (one a weight tile), `[chunk][weight tile]`."""
     return [
         [weights.issue(r, first + i32(c), group) for r in rows] for c in range(count)
+    ]
+
+
+def stream_chunk(first, count, i):
+    """The chunk of streamed step `min(i, count - 1)` (`count` traced)."""
+    return first + (i < count).select(i, count - i32(1))
+
+
+def issue_streamed(bid, tid, weights, plan):
+    """`issue_unit` past `RESIDENT_MAX`: the weights of streamed steps `0 ..
+    DEPTH - 1` of CTA `bid`'s first unit, in `Gemm.stage`'s chunk order
+    (`[step][weight tile]`)."""
+    unit = (i32(bid) < i32(plan.units)).select(i32(bid), i32(plan.units - 1))
+    _, split, _, row = unit_rows(plan, unit, i32(tid))
+    group = i32(tid) % i32(LANES) // i32(TILE)
+    first = plan.first_chunk(split)
+    count = i32(plan.per)
+    if plan.long:
+        count = count + (split < i32(plan.long)).select(i32(1), i32(0))
+    return [
+        [weights.issue(row, stream_chunk(first, count, i32(i)), group)]
+        for i in range(min(DEPTH, plan.max_per))
     ]
 
 
