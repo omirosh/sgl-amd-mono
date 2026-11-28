@@ -378,7 +378,7 @@ class Gemm(TraceInvariant):
     def stage(self, source, weights, rows, first, count: int, i, loaded=None):
         """The activation and weight loads of streamed step `i`
         (`stream_chunk`); `loaded`: the step's weights already in flight."""
-        chunk = stream_chunk(rows, first, i32(count), i)
+        chunk = stream_chunk(first, i32(count), i)
         xs = self.fill(source, chunk)
         if loaded is not None:
             return xs, loaded
@@ -607,14 +607,9 @@ def issue_chunks(weights, rows, first, count: int, group):
     ]
 
 
-def stream_chunk(rows, first, count, i):
-    """The chunk of streamed step `min(i, count - 1)` (`count` traced):
-    `first + (step + rot) % count`, where `rot` follows the unit's row
-    group, so the units do not all read one offset of their row groups at
-    a time (each 16-row group of the shuffled MXFP4 layout is one block)."""
-    step = (i < count).select(i, count - i32(1))
-    rot = rows[0] // i32(ROWS) % count
-    return first + (step + rot) % count
+def stream_chunk(first, count, i):
+    """The chunk of streamed step `min(i, count - 1)` (`count` traced)."""
+    return first + (i < count).select(i, count - i32(1))
 
 
 def issue_streamed(bid, tid, weights, plan):
@@ -629,7 +624,7 @@ def issue_streamed(bid, tid, weights, plan):
     if plan.long:
         count = count + (split < i32(plan.long)).select(i32(1), i32(0))
     return [
-        [weights.issue(row, stream_chunk([row], first, count, i32(i)), group)]
+        [weights.issue(row, stream_chunk(first, count, i32(i)), group)]
         for i in range(min(DEPTH, plan.max_per))
     ]
 
