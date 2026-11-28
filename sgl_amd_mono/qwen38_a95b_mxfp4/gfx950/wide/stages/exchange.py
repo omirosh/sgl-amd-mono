@@ -19,17 +19,17 @@ every rank pushes `g` to its owner only, the owner adds the copies in rank
 order (`reduce_lines`) and pushes the sum, rounded to bf16, to every rank in
 the `gather`. A link carries an eighth of the tensor each way, two hops.
 
-After its payload a wave drains its stores and sets the line's flag to the
-use's tag in each destination's mailbox; a reader polls the flags of the lines
-it needs and gates its payload loads on them.
+Each payload dword is stored next to the use's tag, a (value, tag) pair a
+64-bit half of a 16-byte store (as `tagged.put`, over the peer links); a
+reader re-loads the pairs it needs until every tag is the use's. A hop then
+has no store drain, no flag and no payload load after a poll.
 
 A rank's mailbox (uncached, peer-mapped): a region per (exchange kind of a
 layer, mode, layer parity), a row per source rank in each, sized for the
-widest step: payload, then one flag a line at a fixed offset,
-so a flag word only ever holds a tag. A tag carries the step's epoch, so a
-flag of an earlier step, or of another width's layout, never passes. A rank
-can be at most one layer ahead of a peer, so a region is never rewritten
-before every reader of its previous use is done.
+widest step. A tag carries the step's epoch, so a pair of an earlier step,
+or of another width's layout, never passes. A rank can be at most one layer
+ahead of a peer, so a region is never rewritten before every reader of its
+previous use is done.
 """
 
 from __future__ import annotations
@@ -46,8 +46,6 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.layout import (
 )
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     CM_SYS,
-    drain_stores,
-    ld,
     ld_i32x4,
     lds_ld,
     lds_st,
@@ -72,10 +70,9 @@ def lines_per_group(rows: int) -> int:
     return -(-rows // TOKENS)
 
 
-PAYLOAD_WORDS = OWNED * lines_per_group(MAX_TOKENS) * LINE_DWORDS
-FLAG_WORDS = OWNED * lines_per_group(MAX_TOKENS)
-# a source rank's row of a region: payload, flags, padded to 64 dwords
-ROW_WORDS = (PAYLOAD_WORDS + FLAG_WORDS + 63) // 64 * 64
+PAIR = 2  # a payload dword and its tag
+# a source rank's row of a region: the pairs, padded to 64 dwords
+ROW_WORDS = (OWNED * lines_per_group(MAX_TOKENS) * LINE_DWORDS * PAIR + 63) // 64 * 64
 
 
 def region_base(kind: int, mode: str, parity, tp: int = TP):
@@ -131,14 +128,14 @@ class Exchange(TraceInvariant):
         local = fx.Int32(group) % fx.Int32(OWNED)
         return local * fx.Int32(self.lpg) + blk
 
-    def flag_index(self, src, group, blk):
-        return self._row(src) + fx.Int32(PAYLOAD_WORDS) + self.line(group, blk)
-
-    def _word(self, group, token):
+    def _word(self, src, group, token, seg):
+        """The first pair word of `src`'s four dwords of `token`, segment
+        `seg` of its group's line."""
         blk = fx.Int32(token) // fx.Int32(TOKENS)
-        return self.line(group, blk) * fx.Int32(LINE_DWORDS) + (
+        at = self.line(group, blk) * fx.Int32(LINE_DWORDS) + (
             fx.Int32(token) % fx.Int32(TOKENS)
         ) * fx.Int32(32)
+        return self._row(src) + (at + fx.Int32(seg) * 4) * fx.Int32(PAIR)
 
     def dests(self, group):
         """`(base, live)` of every rank this rank pushes `group` to (live
@@ -156,75 +153,75 @@ class Exchange(TraceInvariant):
 
     def put_words(self, group, token, seg, words):
         """The lane's four packed bf16 dwords of `token`, columns `64 group +
-        8 seg ..`, into its destinations' rows of this rank; a token past the
-        step's rows stores nothing."""
-        at = self._row(self.rank) + self._word(group, token) + fx.Int32(seg) * 4
+        8 seg ..`, as (value, tag) pairs into its destinations' rows of this
+        rank; a token past the step's rows stores nothing."""
+        at = self._word(self.rank, group, token, seg)
         live = fx.Int32(token) < fx.Int32(self.rows) if self.partial else None
+        pairs = [
+            fx.Vector.from_elements(
+                [words[2 * h], self.tag, words[2 * h + 1], self.tag], fx.Int32
+            )
+            for h in range(2)
+        ]
         for base, to in self.dests(group):
             ok = live if to is None else (to if live is None else to & live)
             if const_expr(ok is None):
-                st(base, at, words, cm=CM_SYS)
+                for h in range_constexpr(2):
+                    st(base, at + 4 * h, pairs[h], cm=CM_SYS)
             else:
-                _st_if(base, at, words, ok)
+                _st_if(base, at, pairs, ok)
 
     def put(self, group, token, seg, vals):
         self.put_words(group, token, seg, pack_bf16x8(vals))
 
-    def flag(self, group, blk):
-        """Lane 0's flag of line `blk` of `group`, after the drain."""
-        at = self._row(self.rank) + fx.Int32(PAYLOAD_WORDS) + self.line(group, blk)
-        for base, to in self.dests(group):
-            if const_expr(to is None):
-                st(base, at, self.tag, cm=CM_SYS)
-            else:
-                _st_if(base, at, self.tag, to)
-
-    def get_words(self, src, group, token, seg, gate):
-        """`src`'s four dwords of `token` (segment `seg` of its group's
-        line) after the poll whose difference `gate` (zero) covers it."""
-        at = self._row(src) + gate + self._word(group, token) + fx.Int32(seg) * 4
-        return ld_i32x4(self.own, at, cm=CM_SYS)
-
-    def get(self, src, group, token, seg, gate):
-        return unpack_bf16x8(self.get_words(src, group, token, seg, gate))
-
 
 @traced
-def _st_if(base, at, value, ok):
+def _st_if(base, at, pairs, ok):
     if ok:
-        st(base, at, value, cm=CM_SYS)
+        for h in range_constexpr(len(pairs)):
+            st(base, at + 4 * h, pairs[h], cm=CM_SYS)
 
 
 @traced
-def wait_lines(g, ex, lines):
-    """Poll, from every lane, the flags of `lines` (a list of (group, token
-    block) pairs, the lane's own) of every source `ex.sources(group)` until
-    all carry the tag, under the guard. Returns the differences from the tag
-    (zero once the poll ends), one a (line, source) in that order, to add to
-    the payload loads: they order the payload after the flags."""
-    idx = [
-        ex.flag_index(src, group, blk)
-        for group, blk in lines
-        for src in ex.sources(group)
-    ]
-    own, tag, n = ex.own, ex.tag, len(idx)
+def poll(g, ex, group, token, segs):
+    """The 8 values (f32) of `token` at each segment of `segs` of `group`,
+    from every source `ex.sources(group)`: the pairs of all re-loaded
+    together until every tag is the use's, under the guard. Returns them a
+    source (rank order), then a segment."""
+    ats = [ex._word(s, group, token, seg) for s in ex.sources(group) for seg in segs]
+    own, tag = ex.own, ex.tag
 
     def load_all():
-        words = [ld(own, i, fx.Int32, cm=CM_SYS) for i in idx]
-        return words[0] if n == 1 else fx.Vector.from_elements(words, fx.Int32)
-
-    def words(v):
-        return [v] if n == 1 else [v[e] for e in range(n)]
+        words = []
+        for at in ats:
+            for h in range_constexpr(2):
+                w = ld_i32x4(own, at + 4 * h, cm=CM_SYS)
+                words += [w[e] for e in range(4)]
+        return fx.Vector.from_elements(words, fx.Int32)
 
     def pending(v):
-        w = words(v)
-        pend = w[0] != tag
-        for x in w[1:]:
-            pend = pend | (x != tag)
+        pend = v[1] != tag
+        for e in range(3, v.numel, 2):
+            pend = pend | (v[e] != tag)
         return pend
 
-    seen = words(_spin(load_all, pending))
-    return [(v != tag).select(fx.Int32(1), fx.Int32(0)) for v in seen]
+    seen = _spin(load_all, pending)
+    vals = [
+        unpack_bf16x8(
+            fx.Vector.from_elements([seen[8 * i + 2 * e] for e in range(4)], fx.Int32)
+        )
+        for i in range(len(ats))
+    ]
+    n = len(segs)
+    return [vals[i : i + n] for i in range(0, len(vals), n)]
+
+
+def source_sum(parts, k):
+    """The f32 sum in rank order of segment `k` of `poll`'s sources."""
+    acc = list(parts[0][k])
+    for p in parts[1:]:
+        acc = [acc[e] + p[k][e] for e in range(8)]
+    return acc
 
 
 class GroupTile(TraceInvariant):
@@ -269,8 +266,7 @@ class GroupTile(TraceInvariant):
 @traced
 def push_tile(g, xch, tile, group):
     """The tile (column group `group` of every token) as exchange lines to
-    the group's destinations: wave `w` pushes lines `w, w + 4, ..`, the
-    payload first, one drain, then each line's flag from lane 0."""
+    the group's destinations: wave `w` pushes lines `w, w + 4, ..`."""
     lpg = lines_per_group(tile.rows)
     seg = g.lane % 8
     for k in range_constexpr(-(-lpg // WAVES)):
@@ -282,23 +278,6 @@ def push_tile(g, xch, tile, group):
                 tk = fx.min(token, fx.Int32(tile.rows - 1))  # a partial line's tail
             words = lds_ld(tile.ptr + tk * GroupTile.STRIDE + seg * 4, 4)
             xch.put_words(group, token, seg, words)
-    drain_stores()
-    for k in range_constexpr(-(-lpg // WAVES)):
-        blk = g.wave + fx.Int32(k * WAVES)
-        if (blk < lpg) & (g.lane == 0):
-            xch.flag(group, blk)
-
-
-@traced
-def push_line(g, xch, group, blk, vals):
-    """A wave's line `blk` of `group` (lane `l`: token `8 blk + l //
-    8`, columns `64 group + 8 (l % 8) ..`, 8 f32 rounded to bf16), drained,
-    then flagged from lane 0."""
-    token = blk * fx.Int32(TOKENS) + g.lane // 8
-    xch.put(group, token, g.lane % 8, vals)
-    drain_stores()
-    if g.lane == 0:
-        xch.flag(group, blk)
 
 
 @traced
@@ -314,33 +293,9 @@ def reduce_lines(g, sc, ga, wave_id, waves: int, mark=None):
         blk = i % fx.Int32(sc.lpg)
         token = blk * fx.Int32(TOKENS) + g.lane // 8
         tk = fx.min(token, fx.Int32(sc.rows - 1))
-        gates = wait_lines(g, sc, [(group, blk)])
+        parts = poll(g, sc, group, tk, [g.lane % 8])
         if const_expr(mark is not None):
             mark("reduce_poll")
-        loads = [
-            sc.get(fx.Int32(s), group, tk, g.lane % 8, gates[s]) for s in range(sc.tp)
-        ]
-        acc = list(loads[0])
-        for s in range_constexpr(1, sc.tp):
-            acc = [acc[e] + loads[s][e] for e in range(8)]
-        push_line(g, ga, group, blk, acc)
+        ga.put(group, token, g.lane % 8, source_sum(parts, 0))
         if const_expr(mark is not None):
             mark("reduce_push")
-
-
-@traced
-def wait_row(g, xch, row, group):
-    """The flags of `row`'s line of `group` from its sources, polled by the
-    calling thread; returns the per-source gates (`wait_lines`)."""
-    return wait_lines(g, xch, [(group, fx.Int32(row) // fx.Int32(TOKENS))])
-
-
-def row_sum(xch, row, group, seg, gates):
-    """`row`'s 8 values at segment `seg` of `group` summed over the
-    sources in rank order (f32), after `wait_row`'s `gates`."""
-    srcs = xch.sources(group)
-    loads = [xch.get(s, group, row, seg, gates[i]) for i, s in enumerate(srcs)]
-    acc = list(loads[0])
-    for i in range_constexpr(1, len(srcs)):
-        acc = [acc[e] + loads[i][e] for e in range(8)]
-    return acc

@@ -194,8 +194,9 @@ same order on the 32 values of one lane (`wide/stages/norm.hadamard32`), with th
   value that another rank still has to read.
 - `layer_block` has its own peer regions after the K2 regions and the guard flags of the same peer buffer. Thus a step
   of 16 rows and a step of 1 to 8 rows never use the same bytes. Both kernels use the same guard flags.
-- The TP exchange of the wide launches is after the `layer_block` regions, and it uses the same guard flags. A line
-  flag holds a tag from the step epoch and the layer, so no step has to clear it.
+- The TP exchange of the wide launches is after the `layer_block` regions, and it uses the same guard flags. Each
+  payload word is stored next to a tag from the step epoch and the layer, as RCCL's LL protocol does: a reader polls
+  the payload, with no flag and no store drain, and no step has to clear it.
 - A wide launch also has grid barriers between its phases. Each barrier counts CTA arrivals in one of three slots of
   its own sync buffer. A launch zeroes the slot of the next launch, so the buffer starts zeroed once, at the build.
   All 256 CTAs must be resident at the same time.

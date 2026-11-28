@@ -122,11 +122,11 @@ def combine(
         else:
             group = g.tid // 2
             seg0 = (g.tid % 2) * 4
-            gates = ex_.wait_row(g, xch, row, group)
+            parts = ex_.poll(g, xch, group, row, [seg0 + q for q in range(4)])
             if const_expr(mark is not None):
                 mark("gather_poll")
             for q in range_constexpr(4):
-                y = ex_.row_sum(xch, row, group, seg0 + q, gates)
+                y = ex_.source_sum(parts, q)
                 z += [old[q][e] + bf16_round(y[e]) for e in range(8)]
         ss = z[0] * z[0]
         for e in range_constexpr(1, COLS):

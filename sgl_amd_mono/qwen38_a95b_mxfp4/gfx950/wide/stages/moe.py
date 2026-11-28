@@ -53,7 +53,6 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     CM_DEV,
     CM_NT,
     bf16_round,
-    drain_stores,
     exp,
     ld,
     ld_i32x4,
@@ -835,8 +834,7 @@ def _down_store(g, lds, out, dest, first, acc):
 def major_combine(g, xch, b, rows: int, fse: bool = True):
     """`y[r] = sum_j w[r, j] part[r, j]` in slot order (a split unit's two
     halves added first), a wave an exchange line: lane `l` sums 8 columns
-    of token `l // 8` and pushes them, then lane 0 the line's flag. Without
-    `fse`: the routed slots' sum rounded to bf16, plus `bf16(down w)` of
+    of token `l // 8` and pushes them. Without `fse`: the routed slots' sum rounded to bf16, plus `bf16(down w)` of
     slot TOPK (the bf16 shared expert), rounded to bf16."""
     routed = SLOTS if fse else TOPK
     lpg = ex_.lines_per_group(rows)
@@ -888,9 +886,6 @@ def major_combine(g, xch, b, rows: int, fse: bool = True):
                 for e in range(8)
             ]
         xch.put(grp, token, g.lane % 8, sums)
-        drain_stores()
-        if g.lane == 0:
-            xch.flag(grp, blk)
 
 
 # --------------------------------------------------------------------------
