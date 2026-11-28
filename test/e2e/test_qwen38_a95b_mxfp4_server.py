@@ -1,14 +1,16 @@
 """Qwen3.8 MoE with --enable-amd-monokernel on MI355X, TP8, across the switch
-points: decode steps of 1 to 8 rows run K1 and K2, wider ones the normal path (16
-rows too, without the fused shared expert), and requests join and leave a running
-batch that steps past 8 rows and back (a short GSM8K run, for gross failures);
-NEXTN verify steps of up to 8 rows run K2, of 16 rows layer_block (with the fused
-shared expert); the tokens of covered steps scored again by the normal prefill
-path (KL consistency); each covered layer against SGLang's layer (check mode),
-with the MXFP4 GDN projections of sgl-project/sglang#43839, also with the fused
-shared expert of sgl-project/sglang#41899 (and layer_block at 16 rows); and a
-fault on one rank that stops the server before any token of the failed step is
-sent."""
+points: decode steps of 1 to 8 rows run K1 and K2, wider ones the normal path
+(16 rows too, without the fused shared expert), and requests join and leave a
+running batch that steps past 8 rows and back (a short GSM8K run, for gross
+failures); NEXTN verify steps of 4 and 8 rows run K1v and K2, of 16 rows
+layer_block (with the fused shared expert); the tokens of covered steps scored
+again by the normal prefill path (KL consistency); each covered layer against
+SGLang's layer (check mode), with the MXFP4 GDN projections of
+sgl-project/sglang#43839, also with the fused shared expert of
+sgl-project/sglang#41899 (and layer_block at 16 rows); the NEXTN verify steps of
+4 and 8 rows with and without the fused shared expert (K1v's core rows, conv
+windows and ReplaySSM ring records against SGLang's verify); and a fault on one
+rank that stops the server before any token of the failed step is sent."""
 
 import os
 import re
@@ -16,6 +18,7 @@ import resource
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import requests
@@ -102,13 +105,20 @@ class TestMonokernelDecode(CustomTestCase):
 class TestMonokernelVerify(CustomTestCase):
     @classmethod
     def setUpClass(cls):
+        cls.err = cls.enterClassContext(
+            tempfile.NamedTemporaryFile("w+", suffix=".err")
+        )
+        cls.out = cls.enterClassContext(
+            tempfile.NamedTemporaryFile("w+", suffix=".out")
+        )
         cls.process = _launch(
             extra_args=[
                 *NEXTN,
                 "--enforce-shared-experts-fusion",
                 "--watchdog-timeout",
                 "600",
-            ]
+            ],
+            log=(cls.out, cls.err),
         )
 
     @classmethod
@@ -117,11 +127,13 @@ class TestMonokernelVerify(CustomTestCase):
             terminate_and_kill_process_tree(cls.process)
 
     def test_gsm8k_past_the_largest_width(self):
-        # 4 requests at a time: verify steps of 4 to 16 rows, K2 up to 8,
+        # 4 requests at a time: verify steps of 4 to 16 rows, K1v and K2 up to 8,
         # layer_block at 16
         metrics = _gsm8k(4)
         print(f"{metrics=}")
         self.assertGreater(metrics["score"], GSM8K_BOUND)
+        log = Path(self.err.name).read_text() + Path(self.out.name).read_text()
+        self.assertIn("K1 (K1v, 4 draft tokens)", log)
 
 
 class TestMonokernelCheck(CustomTestCase):
@@ -137,11 +149,22 @@ class TestMonokernelCheck(CustomTestCase):
         log = self._check(["--enforce-shared-experts-fusion"], wide=True)
         self.assertIn("Quantizing the BF16 shared expert to MXFP4 while loading", log)
 
-    def _check(self, extra_args=(), wide=False):
+    def test_verify_steps_on_the_replayssm_ring(self):
+        # NEXTN verify steps of 1 and 2 requests (4 and 8 rows): K1v on SGLang's
+        # ReplaySSM ring, then K2
+        log = self._check(NEXTN, verify=True)
+        self.assertIn("K1 (K1v, 4 draft tokens)", log)
+
+    def test_verify_steps_on_the_replayssm_ring_with_the_fused_shared_expert(self):
+        log = self._check([*NEXTN, "--enforce-shared-experts-fusion"], verify=True)
+        self.assertIn("K1 (K1v, 4 draft tokens)", log)
+
+    def _check(self, extra_args=(), wide=False, verify=False):
         # SGLANG_AMD_MONO_CHECK (eager) runs SGLang's layer next to each launch;
         # 1, 3 and 8 rows run widths 1, 3 and 8, and with `wide` 16 rows run
-        # layer_block (checked as k2)
-        widths = (1, 3, 8, 16) if wide else (1, 3, 8)
+        # layer_block (checked as k2); with `verify` (NEXTN), 1 and 2 requests
+        # run verify steps of 4 and 8 rows
+        widths = (1, 2) if verify else (1, 3, 8, 16) if wide else (1, 3, 8)
         para = "The river valley archive lists the flood height of every year. "
         with (
             tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
@@ -175,7 +198,7 @@ class TestMonokernelCheck(CustomTestCase):
             out.seek(0)
             log = err.read() + out.read()
         checks = re.findall(
-            r"monokernel check layer \d+ \((k1|k2), (\d+) rows\): (.*)", log
+            r"monokernel check layer \d+ \((k1v|k1|k2), (\d+) rows\): (.*)", log
         )
         values = {}
         for _, _, fields in checks:
@@ -184,8 +207,11 @@ class TestMonokernelCheck(CustomTestCase):
         for name, vs in sorted(values.items()):
             print(f"{name}: min {min(vs):.6g} max {max(vs):.6g} ({len(vs)} checks)")
         seen = {(kind, int(rows)) for kind, rows, _ in checks}
-        want = {(kind, rows) for kind in ("k1", "k2") for rows in (1, 3, 8)}
-        want |= {("k2", rows) for rows in widths if rows > 8}
+        if verify:
+            want = {(kind, rows) for kind in ("k1v", "k2") for rows in (4, 8)}
+        else:
+            want = {(kind, rows) for kind in ("k1", "k2") for rows in (1, 3, 8)}
+            want |= {("k2", rows) for rows in widths if rows > 8}
         self.assertTrue(want <= seen, seen)
         violations = re.findall(r"monokernel check violation: .*", log)
         self.assertEqual(violations, [], "\n".join(violations[:20]))
