@@ -72,6 +72,18 @@ class _Lm(torch.nn.Module):
         return h
 
 
+class UnquantizedLinearMethod:
+    """SGLang's bf16 linear method, by name."""
+
+
+def _fc(weight, bias=None, method=UnquantizedLinearMethod):
+    """SGLang's fc: [x[:, :D] - x[:, D:]] as a weight, for ``_fc_slice``."""
+    return SimpleNamespace(weight=weight, bias=bias, quant_method=method())
+
+
+FC = torch.cat([torch.eye(D), -torch.eye(D)], dim=1)  # the fake fc's weight
+
+
 def _step(mode, R, rows, hidden_rows=None, **changes):
     hidden = torch.arange((hidden_rows or rows) * D, dtype=torch.float32)
     fb = SimpleNamespace(
@@ -105,7 +117,7 @@ NOT_TAKEN = {
 }
 
 
-def _draft(lm, monkeypatch):
+def _draft(lm, monkeypatch, fc=None):
     """The draft of ``lm`` with K2 at 1..8 rows; its _core and _k2 record their
     inputs and return torch ops of them."""
     calls = []
@@ -121,7 +133,7 @@ def _draft(lm, monkeypatch):
     monkeypatch.setattr(mtp._Draft, "_core", staticmethod(core))
     monkeypatch.setattr(mtp._Draft, "_k2", tail)
     keys = {(w, True, False, False): None for w in range(1, 9)}
-    draft = mtp._Draft(lm, 0, keys, {}, torch.zeros(4, dtype=torch.int32), None)
+    draft = mtp._Draft(lm, 0, keys, {}, torch.zeros(4, dtype=torch.int32), None, fc)
     mtp._route_draft_steps(lm, draft)
     return draft, calls
 
@@ -176,6 +188,38 @@ def test_a_captured_draft_extend_puts_the_target_rows_in_a_slot(monkeypatch):
     _draft(lm, monkeypatch)
     fb = _step("DRAFT_EXTEND_V2", 2, 8, hidden_rows=6)
     assert torch.equal(lm.forward(fb.input_ids, torch.arange(8), fb), _sglang(fb)[0])
+
+
+@pytest.mark.parametrize("tp", [1, 2, 4, 8])
+def test_the_fc_partials_of_the_ranks_sum_to_sglangs_fc(monkeypatch, tp):
+    # 8 ranks of a D=4 fc: one input column a rank
+    fb = _step("DRAFT_EXTEND_V2", 2, 8)
+    p = SimpleNamespace(tp_size=tp)
+    partials = []
+    for rank in range(tp):
+        p.tp_rank = rank
+        w, lo, _ = mtp._fc_slice(_fc(FC), p)
+        assert torch.equal(w, FC[:, lo : lo + 2 * D // tp]) and w.is_contiguous()
+        lm = _Lm()
+        _, calls = _draft(lm, monkeypatch, (w, lo, lambda x: partials.append(x) or x))
+        lm.forward(fb.input_ids, torch.arange(8), fb)
+    assert len(partials) == tp
+    torch.testing.assert_close(sum(partials), _sglang(fb)[1])
+    if tp == 1:  # one rank: the step is SGLang's
+        assert torch.equal(calls[1][3], _sglang(fb)[1])
+
+
+@pytest.mark.parametrize(
+    "fc",
+    [
+        _fc(FC, method=type("Mxfp4LinearMethod", (), {})),
+        _fc(FC, bias=torch.zeros(D)),
+        _fc(FC[:, :7]),
+    ],
+    ids=["quantized", "bias", "indivisible"],
+)
+def test_an_fc_the_split_does_not_cover_stays_sglangs(fc):
+    assert mtp._fc_slice(fc, SimpleNamespace(tp_rank=0, tp_size=2)) is None
 
 
 @pytest.mark.parametrize("section", [None, []], ids=["no-mrope", "empty-section"])
@@ -268,6 +312,7 @@ def test_the_build_keys_k2_at_one_to_eight_rows(monkeypatch, caplog, fse):
     monkeypatch.setattr(k2, "build", lambda key: built.append(key) or key.tokens)
     monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
     lm = _Lm()
+    lm.fc = _fc(FC)
     o_proj = SimpleNamespace(weight=torch.zeros(1, dtype=torch.bfloat16))
     mlp = SimpleNamespace(num_fused_shared_experts=int(fse))
     lm.model.layers[0] = SimpleNamespace(
@@ -286,6 +331,9 @@ def test_the_build_keys_k2_at_one_to_eight_rows(monkeypatch, caplog, fse):
     assert sorted(draft.k2_scratch) == list(range(1, 9))
     assert draft.peer == "peer" and "forward" in lm.__dict__
     assert f"fused shared expert {'on' if fse else 'off'}" in caplog.text
+    # rank 3 of 8: input column 3 of the fake fc
+    assert torch.equal(draft.fc[0], FC[:, 3:4]) and draft.fc[1] == 3
+    assert "fc split over 8 ranks" in caplog.text
 
 
 @pytest.mark.skipif(

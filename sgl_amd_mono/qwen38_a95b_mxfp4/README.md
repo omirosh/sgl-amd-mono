@@ -20,7 +20,7 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with or without the fused shared expert. `layer_block` also replaces K2 at the widths of `spec.LAYER_WIDTHS` (2, 3 and 5 to 8) with the fused shared expert, and of `spec.LAYER_WIDTHS_F0` (3, 6 and 8) with the bf16 shared expert. 16 for the split launch, in a decode step. 32 for the wide launches, from `spec.WIDE`, with or without the fused shared expert. |
 | launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2 (`layer_block` in place of K2 at the widths of `LAYER_WIDTHS` or `LAYER_WIDTHS_F0`). A verify step of 1 to 8 rows has 92, one K2 or `layer_block` launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. A step of 32 rows has 92, one wide launch for each decoder layer. In a decode step of 32 rows, the wide launch of a GDN layer also runs the GDN front, so SGLang runs only the 23 attention blocks. |
 | other steps | SGLang's forward runs prefill, extend and the steps wider than 8 except 16 and 32 |
-| MTP draft | `draft.py`: K2 runs the tail of the draft layer in the draft extend and draft decode steps of 1 to 8 rows |
+| MTP draft | `draft.py`: K2 runs the tail of the draft layer in the draft extend and draft decode steps of 1 to 8 rows; the TP ranks split `fc`; the rope runs the fused Triton mrope |
 
 | file | contents |
 | --- | --- |
@@ -70,6 +70,17 @@ Each other draft step runs SGLang's forward. The attention writes the KV cache o
 the two paths can follow each other in any order. A draft with a config other than `HF_CONFIG` (for example the draft
 of Qwen3.5-A17B, which has the same class) keeps SGLang's forward. The draft needs sgl-project/sglang#53137: without
 it, SGLang's capture check refuses the draft runner.
+
+A routed draft step also changes two SGLang parts of the draft forward:
+
+- **The input fusion `fc`.** SGLang replicates `fc` (a [8192, 16384] bf16 weight, 268 MB). Each rank reads all of it
+  in each draft step (about 66 us at 1 row). In a routed step, each rank multiplies its 2048 input columns (a copy of
+  33.5 MB, made at build), and one TP all-reduce sums the 8 partials. A quantized `fc` or an `fc` with a bias stays
+  SGLang's. Check mode compares the sum with SGLang's `fc` (`fc.out.cosine`).
+- **The rope.** The draft gets 1-D positions. SGLang's `MRotaryEmbedding` runs a 1-D position on its native torch path
+  (about 20 kernels, about 76 us a step). The target gets the 3-axis mrope positions and runs the fused Triton kernel
+  (about 4 us). For text, the 3 axes have the same position. A routed step gives the rope its 1-D positions as a
+  stride-0 `[3, rows]` view, so it runs the Triton kernel. The rotation is the same.
 
 A verify step does not use K1, so SGLang also runs the first part of each GDN layer. SGLang keeps the SSM state of
 each draft token and can roll back a rejected token. K1 updates the state in place and keeps no copies.

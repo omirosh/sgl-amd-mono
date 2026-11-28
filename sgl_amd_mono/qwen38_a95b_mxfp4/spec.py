@@ -251,6 +251,8 @@ NUMERICS = Numerics(
         "k1v.k.cosine": 0.9999,
         "k1v.g.cosine": 0.9999,
         "k2.out.cosine": 0.99,
+        # the MTP draft's fc split over the TP ranks: bf16 partials, then their sum
+        "fc.out.cosine": 0.9999,
         "wide.out.cosine": 0.99,
         "wide.conv.cosine": 0.9999,
         "wide.state.cosine": 0.9999,

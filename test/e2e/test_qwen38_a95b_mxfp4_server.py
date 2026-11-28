@@ -194,6 +194,7 @@ class TestMonokernelVerify(CustomTestCase):
         self.assertIn("K1 (K1v, 4 draft tokens)", log)
         # the draft's captured graphs: draft extend and draft decode steps
         self.assertIn("fused shared expert on), routed by the spec's wrapper", log)
+        self.assertIn("fc split over 8 ranks", log)
         for key in ("('DRAFT_EXTEND_V2', 1, 4)", "('DECODE', 8, 8)"):
             self.assertIn(f"monokernel qwen38_a95b_mxfp4 MTP draft runs {key}", log)
 
@@ -274,7 +275,8 @@ class TestMonokernelCheck(CustomTestCase):
             out.seek(0)
             log = err.read() + out.read()
         checks = re.findall(
-            r"monokernel check layer \d+ \((k1v|k1|k2|wide), (\d+) rows\): (.*)", log
+            r"monokernel check layer \d+ \((k1v|k1|k2|wide|fc), (\d+) rows\): (.*)",
+            log,
         )
         values = {}
         for _, _, fields in checks:
@@ -285,8 +287,8 @@ class TestMonokernelCheck(CustomTestCase):
         seen = {(kind, int(rows)) for kind, rows, _ in checks}
         if verify:
             want = {(kind, rows) for kind in ("k1v", "k2") for rows in (4, 8)}
-            # 1 and 2 rows: the draft decode steps only
-            want |= {("k2", 1), ("k2", 2)}
+            # 1 and 2 rows: the draft decode steps only; the draft's split fc
+            want |= {("k2", 1), ("k2", 2)} | {("fc", rows) for rows in (1, 2, 4, 8)}
             for key in ("('DRAFT_EXTEND_V2', 2, 8)", "('DECODE', 2, 2)"):
                 self.assertIn(f"qwen38_a95b_mxfp4 MTP draft runs {key}", log)
         else:

@@ -27,6 +27,12 @@ The draft gets 1-D positions (the target, Qwen3.8's mrope positions), and SGLang
 mrope runs a 1-D position as its native torch rope, about 20 kernels a step. A
 routed step gives the rope the same text position on the 3 mrope axes (a stride-0
 view), so it runs the target's fused Triton rope; the rotation is the same.
+
+SGLang replicates the input fusion fc (a [hidden, 2 hidden] bf16 GEMM, 268 MB a
+rank): each rank reads all of it in each draft step. In a routed step each rank
+multiplies its own 1/TP of fc's input columns (a copy made at build) and one TP
+all-reduce sums the partials, as a row-parallel linear does. Check mode compares
+the sum with SGLang's fc ("fc"). A quantized fc or an fc with a bias stays SGLang's.
 Check mode (``SGLANG_AMD_MONO_CHECK``, eager) compares each routed K2 with SGLang's
 tail on the same input, as for a target layer ("k2", layer 0). Fault injection arms
 the target's launches only.
@@ -96,6 +102,9 @@ SGLANG_READS = {
         "rotary_emb",
     ),
     "srt/layers/rotary_embedding/mrope.py": ("mrope_section",),
+    "srt/layers/linear.py": ("weight", "bias", "quant_method"),
+    "srt/layers/quantization/unquant.py": ("UnquantizedLinearMethod",),
+    "srt/distributed/communication_op.py": ("tensor_model_parallel_all_reduce",),
     "srt/model_executor/forward_batch_info.py": (
         "spec_info",
         "forward_mode",
@@ -125,8 +134,10 @@ class _Draft:
     _core = staticmethod(target._Built._core)
     _k2 = target._Built._k2
 
-    def __init__(self, lm, rank, k2_keys, k2_scratch, epoch, peer):
-        self.lm, self.rank = lm, rank
+    def __init__(self, lm, rank, k2_keys, k2_scratch, epoch, peer, fc=None):
+        """``fc``: this rank's fc columns, their offset and the TP all-reduce
+        (``_fc_slice``); None: SGLang's fc."""
+        self.lm, self.rank, self.fc = lm, rank, fc
         self.k2_keys, self.k2_scratch = k2_keys, k2_scratch
         self.epoch, self.peer = epoch, peer
         self.widths = {w for w, *_ in k2_keys}
@@ -167,13 +178,23 @@ class _Draft:
             rows = min(h.shape[0], s)
             slot[:rows] = h[:rows]
             h = slot
-        h, _ = lm.fc(torch.cat([e, h], dim=-1))
         layer = m.layers[m.start_layer]
         check = (
             fb
             if self.check_layers and not torch.cuda.is_current_stream_capturing()
             else None
         )
+        x = torch.cat([e, h], dim=-1)
+        if self.fc is None:
+            h, _ = lm.fc(x)
+        else:
+            w, lo, all_reduce = self.fc
+            h = all_reduce(torch.nn.functional.linear(x[:, lo : lo + w.shape[1]], w))
+            if check is not None:
+                from sgl_amd_mono.qwen38_a95b_mxfp4 import check as numerics
+
+                ref = {"out": lm.fc(x)[0]}
+                numerics.compare("fc", layer.layer_id, s, ref, {"out": h})
         if self.mrope and positions.ndim == 1:
             positions = positions.expand(3, -1)
         self.epoch[:1].add_(1)
@@ -216,6 +237,22 @@ def _route_draft_steps(model, draft: _Draft) -> None:
     model.forward = forward
 
 
+def _fc_slice(fc, p):
+    """This rank's 1/TP of fc's input columns (a copy), their offset and the TP
+    all-reduce; None for a quantized fc or an fc with a bias."""
+    from sglang.srt.distributed.communication_op import (
+        tensor_model_parallel_all_reduce,
+    )
+
+    w = fc.weight
+    plain = type(fc.quant_method).__name__ == "UnquantizedLinearMethod"
+    if not plain or fc.bias is not None or w.shape[1] % p.tp_size:
+        return None
+    k = w.shape[1] // p.tp_size
+    lo = p.tp_rank * k
+    return w[:, lo : lo + k].contiguous(), lo, tensor_model_parallel_all_reduce
+
+
 def _build(model, hf_config, ctx) -> _Draft:
     from sglang.srt.runtime_context import get_parallel
 
@@ -239,6 +276,7 @@ def _build(model, hf_config, ctx) -> _Draft:
         target._scratch(keys, k2.scratch_bytes, device),
         target._guard(device, ctx.deadline_s),
         target._peer(k2.peer_buffer_bytes(), p, device),
+        _fc_slice(model.fc, p),
     )
     launches = [k2.build(k) for k in keys.values()]
     start = len(launches) * p.tp_rank // p.tp_size
@@ -249,10 +287,11 @@ def _build(model, hf_config, ctx) -> _Draft:
     logger.info(
         "monokernel qwen38_a95b_mxfp4 MTP draft: K2 runs the draft layer's tail in "
         "draft extend and draft decode steps of 1 to %d rows (fused shared expert "
-        "%s), routed by the spec's wrapper of the draft's forward; each key logs "
-        "'MTP draft runs' at its first launch",
+        "%s), routed by the spec's wrapper of the draft's forward; %s; each key "
+        "logs 'MTP draft runs' at its first launch",
         L.MAX_TOKENS,
         "on" if fse else "off",
+        f"fc split over {p.tp_size} ranks" if draft.fc else "SGLang's fc",
     )
     return draft
 
