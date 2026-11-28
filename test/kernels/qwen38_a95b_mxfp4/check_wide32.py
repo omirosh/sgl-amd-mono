@@ -7,18 +7,20 @@ on random TP8 shards in SGLang's layouts, against float64 references with the
 stock rounding points (``wide_reference``):
 
 - compile: every wide key the spec can make (``attn`` on the gated core,
-  ``gdn_back`` with a bf16 or an MXFP4 out_proj, at 17 and 32 rows; the decode
-  step's ``gdn`` keys and the launches before them, at 32 rows) compiles on
-  every rank;
+  ``gdn_back`` with a bf16, an MXFP4 or a Hadamard-32 MXFP4 out_proj, at 17 and
+  32 rows; the decode step's ``gdn`` keys and the launches before them, at 32
+  rows) compiles on every rank;
 - chain: one step of three launches (``gdn_back``, ``attn``, ``gdn_back``) at 17
-  and 32 rows, with a bf16 and an MXFP4 out_proj, with the fused and the bf16
+  and 32 rows, with a bf16, an MXFP4 and a Hadamard-32 MXFP4 out_proj
+  (sgl-project/sglang#46059 rotates its weight), with the fused and the bf16
   shared expert; each launch's MoE input rows,
   routes, route weights, residual and normed rows against the reference fed the
   previous launch's outputs (relative Frobenius errors);
 - front: one decode step of two ``gdn`` launches at 32 rows (the step's first
   layer, then the next layer from the first launch's MXFP4 rows), bf16
-  projections and an f32 state, or MXFP4 projections and a bf16 state (also
-  with the bf16 shared expert), with pad rows: each launch's core and conv and SSM state rows against K1 on 8-row
+  projections and an f32 state, or MXFP4 (plain or Hadamard-32) projections and
+  a bf16 state (also with the bf16 shared expert), with pad rows: each launch's
+  core and conv and SSM state rows against K1 on 8-row
   chunks of its input rows, every other state slot kept, and its tail as in
   the chain;
 - fault: rank 3 stalls at its first wait (``stop=False``) in ``gdn_back`` at 32
@@ -52,7 +54,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide import grid
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide import layer as W
 
 WIDTHS = (17, 32)
-FORMATS = ("bf16", "mxfp4")
+FORMATS = ("bf16", "mxfp4", "mxfp4_h32")
 STEP = ("gdn_back", "attn", "gdn_back")
 EPS = 1e-6
 
@@ -98,7 +100,7 @@ def key(kind, rows, fmt, **kw):
         tokens=rows,
         tp=L.TP,
         out=fmt,
-        out_shuffled=fmt == "mxfp4",
+        out_shuffled=fmt != "bf16",
         rip=L.RI,
         **kw,
     )
@@ -121,7 +123,6 @@ def compile_keys(keys):
 
 
 def check_compile():
-    q4 = W.q4_of("mxfp4")
     keys = {
         key(kind, s, f, fse=fse)
         for kind in set(STEP)
@@ -130,12 +131,14 @@ def check_compile():
         for fse in (True, False)
     }
     # the decode keys: the GDN fronts, and the launches before an MXFP4 front
-    keys |= {front_key(32, qq, n) for qq in (False, True) for n in (0, 1)}
-    keys |= {front_key(32, True, n, fse=False) for n in (0, 1)}
-    keys |= {
-        replace(front_key(32, True, 1), next_q4=q4),
-        key("attn", 32, "bf16", next_q4=q4),
-    }
+    keys |= {front_key(32, f, n) for f in FORMATS for n in (0, 1)}
+    keys |= {front_key(32, f, n, fse=False) for f in FORMATS[1:] for n in (0, 1)}
+    for f in FORMATS[1:]:
+        q4 = W.q4_of(f)
+        keys |= {
+            replace(front_key(32, f, 1), next_q4=q4),
+            key("attn", 32, "bf16", next_q4=q4),
+        }
     keys = sorted(keys, key=repr)
     t0 = time.time()
     ok = compile_keys(keys)
@@ -253,12 +256,13 @@ def weights(shared, mine, kind, fmt, fse=True):
     }
 
 
-def tail_notes(side, tag, res, core, w, n_post, n_next, q4_next=False):
+def tail_notes(side, tag, res, core, w, n_post, n_next, q4_next="none"):
     """(name, relative error, bound) of a launch's MoE input rows, routes, route
     weights, residual and normed rows, against the reference fed the launch's
-    residual ``res`` and out_proj / o_proj input ``core``. ``q4_next``: the
-    closing combine quantized its rows for the next in_proj_qkvz into the MoE
-    input rows' buffer: they are checked as that."""
+    residual ``res`` and out_proj / o_proj input ``core``. ``q4_next`` (a
+    ``norm.Q4_MODES`` mode): the closing combine quantized its rows for the
+    next in_proj_qkvz into the MoE input rows' buffer: they are checked as
+    that."""
     rows = side.rows
     z1 = res.double() + allsum(R.linear(core.double(), w["out_r"], w["fmt"]))
     res1 = R.bf(z1)
@@ -268,7 +272,7 @@ def tail_notes(side, tag, res, core, w, n_post, n_next, q4_next=False):
         side.view("x4s", L.HIDDEN // 32, torch.int32),
     )
     notes = []
-    if not q4_next:
+    if q4_next == "none":
         notes.append((f"{tag} moe input (MXFP4)", rel(kxd, R.quant_act(xn)), 2e-2))
     kids, kws = side.route()
     y, ids, ws = R.moe(
@@ -283,7 +287,7 @@ def tail_notes(side, tag, res, core, w, n_post, n_next, q4_next=False):
         L.RI,
         L.RI,
         prefer=kids[:, : L.TOPK],
-        xd=None if q4_next else kxd,
+        xd=None if q4_next != "none" else kxd,
         shared=None if w["fse"] else (w["sgu"], w["sd"]),
     )
     same = sum(set(kids[r].tolist()) == set(ids[r].tolist()) for r in range(rows))
@@ -294,8 +298,11 @@ def tail_notes(side, tag, res, core, w, n_post, n_next, q4_next=False):
     notes.append((f"{tag} residual", rel(side.view("res", L.HIDDEN), res2), 1e-2))
     x2 = R.gemma_norm(z2, n_next, EPS)
     notes.append((f"{tag} x", rel(side.view("x", L.HIDDEN), x2), 1e-2))
-    if q4_next:
-        notes.append((f"{tag} next qkvz rows (MXFP4)", rel(kxd, R.quant_act(x2)), 2e-2))
+    if q4_next != "none":
+        x2q = R.rotate32(x2) if q4_next.startswith("h32") else x2
+        notes.append(
+            (f"{tag} next qkvz rows (MXFP4)", rel(kxd, R.quant_act(x2q)), 2e-2)
+        )
     return notes
 
 
@@ -340,10 +347,12 @@ def check_chain(rows, fmt, fse=True):
     return [] if ok else [f"chain ({rows} rows, {fmt}, {se} shared expert)"]
 
 
-def front_key(rows, qq, n, fse=True):
+def front_key(rows, fmt, n, fse=True):
     """The spec's decode key of GDN layer ``n`` (0: the step's first) of a step
-    of GDN layers; ``qq``: MXFP4 in_proj_qkvz and out_proj and a bf16 state."""
-    fmt, q4 = ("mxfp4", W.q4_of("mxfp4")) if qq else ("bf16", "none")
+    of GDN layers: in_proj_qkvz and out_proj of format ``fmt``, and with MXFP4
+    a bf16 state."""
+    qq = fmt != "bf16"
+    q4 = W.q4_of(fmt) if qq else "none"
     return W.LayerBuild(
         kind="gdn",
         tokens=rows,
@@ -361,7 +370,7 @@ def front_key(rows, qq, n, fse=True):
     )
 
 
-def check_front(qq, rows=32, slots=40, fse=True):
+def check_front(fmt, rows=32, slots=40, fse=True):
     """Two ``gdn`` launches, the step's first GDN layer and the next, against K1
     on 8-row chunks of the same input rows and state: the core, the conv and SSM
     state rows, the other slots kept; then each launch's tail (``tail_notes``)
@@ -369,11 +378,14 @@ def check_front(qq, rows=32, slots=40, fse=True):
     launch is checked on layer 1). An MXFP4 core of layer 1 is checked against
     the float64 layer (``wide_reference.gdn``) on the normed rows and MXFP4 rows
     that layer 0's tail wrote: K1 norms the stored residual itself, and one bf16
-    ulp of a normed row can move the MXFP4 codes of a core row."""
-    fmt, se = ("mxfp4" if qq else "bf16"), ("fused" if fse else "bf16")
-    keys = [front_key(rows, qq, n, fse) for n in range(2)]
+    ulp of a normed row can move the MXFP4 codes of a core row. A Hadamard-32
+    core is rotated already, so its tail reads it with the plain MXFP4 GEMM of
+    the rotated weight."""
+    qq, h32 = fmt != "bf16", fmt == "mxfp4_h32"
+    se = "fused" if fse else "bf16"
+    keys = [front_key(rows, fmt, n, fse) for n in range(2)]
     k1 = gdn.K1Build(
-        tokens=MAXT, first=True, eps=EPS, norm_eps=EPS, state_bf16=qq, qq=qq
+        tokens=MAXT, first=True, eps=EPS, norm_eps=EPS, state_bf16=qq, qq=qq, qh=h32
     )
     try:
         compile_only(gdn.build(k1))
@@ -471,6 +483,8 @@ def check_front(qq, rows=32, slots=40, fse=True):
                 want = ref_core.double()
                 if n > 0:
                     want = R.gdn(x.double(), w1, conv0, state0, idx, 1, EPS, xq=xq)[0]
+                if h32:
+                    want = R.rotate32(want)
                 want, tol = R.quant_act(want), 2e-2
             else:
                 core, want, tol = side.view("core", L.VALUE_DIM).clone(), ref_core, 1e-2
@@ -481,9 +495,8 @@ def check_front(qq, rows=32, slots=40, fse=True):
                 state[keep], state0[keep]
             )
             notes.append((f"{tag} other slots changed", 0.0 if kept else 1.0, 0.0))
-            notes += tail_notes(
-                side, tag, res, core, w, n_post, n_next, k.next_q4 != "none"
-            )
+            tw = w | {"fmt": "mxfp4"} if h32 else w
+            notes += tail_notes(side, tag, res, core, tw, n_post, n_next, k.next_q4)
             res = side.view("res", L.HIDDEN).clone()
     finally:
         side.close()
@@ -544,9 +557,10 @@ def main():
             for fmt in FORMATS:
                 dist.barrier()
                 fails += check_chain(rows, fmt, fse)
-    for qq, fse in ((False, True), (True, True), (True, False)):
-        dist.barrier()
-        fails += check_front(qq, fse=fse)
+    for fmt in FORMATS:
+        for fse in (True, False) if fmt != "bf16" else (True,):
+            dist.barrier()
+            fails += check_front(fmt, fse=fse)
     dist.barrier()
     fails += check_fault()
     for f in fails:

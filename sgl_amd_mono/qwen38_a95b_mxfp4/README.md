@@ -169,10 +169,14 @@ builds do this:
 
 - The `qh` build of K1 rotates the normed rows, then quantizes them. `in_proj_ba` reads the rows before the rotation.
 - The `oh` build of K2 and of `layer_block` rotates the core rows in the same way.
+- The split and wide launches take the format `mxfp4_h32` of `gfx950/wide/` (`spec._wide_format`). Each combine before
+  a rotated `in_proj_qkvz` writes the rotated MXFP4 rows (`h32`). A wide launch rotates the core before a rotated
+  `out_proj`. The split launch leaves the core in bf16, and the `oh` build of `layer_block` rotates it.
 
 The rotation adds in the order of `hadamard32_rotate` of [aiter#6734](https://github.com/ROCm/aiter/pull/6734), so the
 rotated bf16 values are the same as AITER's, bit for bit. A block lies on 4 adjacent lanes. Stages 1, 2 and 4 run in
-the lane, and stages 8 and 16 exchange values with the lanes `lane ^ 1` and `lane ^ 2`.
+the lane, and stages 8 and 16 exchange values with the lanes `lane ^ 1` and `lane ^ 2`. The wide launches add in the
+same order on the 32 values of one lane (`wide/stages/norm.hadamard32`), with the same f32 factor 1 / sqrt(32).
 
 ## 3. Hand-offs and guarded waits
 
@@ -254,19 +258,18 @@ model: bf16, MXFP4 or rotated MXFP4. One K1 launch is for layer 0, which has no 
 for the other GDN layers. `_build` also makes one K2 launch for each width of 1 to 8, each shared-expert layout and each
 `o_proj` or `out_proj` format of the model. When each layer has the fused shared expert, it makes one `layer_block`
 launch for the width 16 and each `o_proj` or `out_proj` format. Without the fused shared expert, a step of 16 rows runs
-SGLang's forward. With the fused shared expert, without speculative decoding, with 16 in the widths and with no rotated
-GDN projection, `_build` also makes the split launches: one for layer 0 and one for the other GDN layers, for each
-`in_proj_qkvz` format. With the MXFP4 projections, K2 and `layer_block` run `oq` on the GDN layers, with `oh` when
-SGLang rotates them, and the bf16 build on the full-attention layers. Each layer runs the launch of its own format. When
-each layer has the same shared-expert layout, the input, post-attention and final norms have one eps, and no GDN
-projection is rotated, `_build` also makes the wide launches of the width 32. With speculative decoding, it makes one
-`attn` build and one `gdn_back` build for the `out_proj` format. Without speculative decoding, it makes the `gdn` builds
-of the first layer, of a GDN layer before a GDN layer and of a GDN layer before a full-attention layer. It also makes
-the `attn` builds of a full-attention layer before a GDN layer and of the last layer. Otherwise a step of 32 rows runs
-SGLang's forward. `_build` compiles all the launches before the first step. The log shows "Qwen3.8 monokernel: N K1, M
-K2, L layer_block, S split and W wide launches (widths [...], decode) in T s". With speculative decoding, `_build` makes
-no K1 launch and no split launch, and the log shows "verify" instead of "decode". In the NEXTN test, each request has 4
-rows, so the widths are 4, 8 and 16.
+SGLang's forward. With the fused shared expert, without speculative decoding and with 16 in the widths, `_build` also
+makes the split launches: one for layer 0 and one for the other GDN layers, for each `in_proj_qkvz` format. With the
+MXFP4 projections, K2 and `layer_block` run `oq` on the GDN layers, with `oh` when SGLang rotates them, and the bf16
+build on the full-attention layers. Each layer runs the launch of its own format. When each layer has the same
+shared-expert layout, and the input, post-attention and final norms have one eps, `_build` also makes the wide launches
+of the width 32. With speculative decoding, it makes one `attn` build and one `gdn_back` build for the `out_proj`
+format. Without speculative decoding, it makes the `gdn` builds of the first layer, of a GDN layer before a GDN layer
+and of a GDN layer before a full-attention layer. It also makes the `attn` builds of a full-attention layer before a GDN
+layer and of the last layer. Otherwise a step of 32 rows runs SGLang's forward. `_build` compiles all the launches
+before the first step. The log shows "Qwen3.8 monokernel: N K1, M K2, L layer_block, S split and W wide launches (widths
+[...], decode) in T s". With speculative decoding, `_build` makes no K1 launch and no split launch, and the log shows
+"verify" instead of "decode". In the NEXTN test, each request has 4 rows, so the widths are 4, 8 and 16.
 
 SGLang uses only the CUDA graph key of a step to choose between the monokernel and SGLang's forward. The key gives the
 width, which is the number of requests times the rows of each request. Thus each rank makes the same choice, and a
