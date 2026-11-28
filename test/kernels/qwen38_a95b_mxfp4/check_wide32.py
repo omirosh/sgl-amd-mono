@@ -366,7 +366,10 @@ def check_front(qq, rows=32, slots=40, fse=True):
     on 8-row chunks of the same input rows and state: the core, the conv and SSM
     state rows, the other slots kept; then each launch's tail (``tail_notes``)
     on its own core. Layer 0's experts add zero (the MoE output of a ``gdn``
-    launch is checked on layer 1)."""
+    launch is checked on layer 1). An MXFP4 core of layer 1 is checked against
+    the float64 layer (``wide_reference.gdn``) on the normed rows and MXFP4 rows
+    that layer 0's tail wrote: K1 norms the stored residual itself, and one bf16
+    ulp of a normed row can move the MXFP4 codes of a core row."""
     fmt, se = ("mxfp4" if qq else "bf16"), ("fused" if fse else "bf16")
     keys = [front_key(rows, qq, n, fse) for n in range(2)]
     k1 = gdn.K1Build(
@@ -445,6 +448,14 @@ def check_front(qq, rows=32, slots=40, fse=True):
                 "st_idx": idx,
             }
             conv0, state0 = conv.clone(), state.clone()
+            if qq and n > 0:
+                x, xq = (
+                    side.view("x", L.HIDDEN).clone(),
+                    R.dequant_mx(
+                        side.view("x4", L.HIDDEN // 2, torch.uint8),
+                        side.view("x4s", L.HIDDEN // 32, torch.int32),
+                    ),
+                )
             side.run(n, k, n, None, w, n_post, n_next, front)
             torch.cuda.synchronize()
             words = [errors(side.epoch), errors(k1_epoch)]
@@ -457,7 +468,10 @@ def check_front(qq, rows=32, slots=40, fse=True):
                     side.view("core", L.VALUE_DIM // 2, torch.uint8),
                     side.view("core_s", L.VALUE_DIM // 32, torch.int32),
                 )
-                want, tol = R.quant_act(ref_core.double()), 2e-2
+                want = ref_core.double()
+                if n > 0:
+                    want = R.gdn(x.double(), w1, conv0, state0, idx, 1, EPS, xq=xq)[0]
+                want, tol = R.quant_act(want), 2e-2
             else:
                 core, want, tol = side.view("core", L.VALUE_DIM).clone(), ref_core, 1e-2
             notes.append((f"{tag} core", rel(core[idx > 0], want[idx > 0]), tol))
