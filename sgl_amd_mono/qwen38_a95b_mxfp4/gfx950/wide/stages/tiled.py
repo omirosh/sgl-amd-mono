@@ -47,6 +47,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     lds_ld,
     lds_st,
     mfma_bf16,
+    mfma_f4,
     sched_barrier,
     st,
     traced,
@@ -280,6 +281,12 @@ class Mx4Source(Source):
         return fx.Vector.from_elements(pairs, fx.Int32)
 
 
+def native(source, weights) -> bool:
+    """MXFP4 weights on MXFP4 activations: the streamed loop stages the raw
+    codes and runs the native MXFP4 MFMA (`Gemm.put`, `Gemm.multiply`)."""
+    return isinstance(weights, Fp4Weights) and isinstance(source, Mx4Source)
+
+
 class Gemm(TraceInvariant):
     """The staged-activation K loop for one step width `rows` (the tokens).
     `page`: the LDS stage (`stage_words(rows, chunks)` i32 words). At a
@@ -309,13 +316,22 @@ class Gemm(TraceInvariant):
             out.append(source.issue(token, k))
         return out
 
-    def put(self, buf, items, source):
+    def put(self, buf, items, source, f4=False):
+        """With `f4`, a row keeps the raw codes (words 0 .. 15) and the
+        chunk's four group scale words (16 .. 19; the four threads of a group
+        store the same word)."""
         for t in range(self.tiles):
             v = i32(t * THREADS) + self.tid
-            at = (buf * i32(self.tiles * TILE) + v // i32(CHUNK // 8)) * i32(
-                XSTRIDE
-            ) + (v % i32(CHUNK // 8)) * i32(4)
-            lds_st(self.page + at, fx.Vector(source.convert(items[t])))
+            row = (buf * i32(self.tiles * TILE) + v // i32(CHUNK // 8)) * i32(XSTRIDE)
+            col = v % i32(CHUNK // 8)
+            if f4:
+                word, code = items[t]
+                lds_st(self.page + row + col, word)
+                lds_st(self.page + row + i32(CHUNK // 8) + col // i32(4), code)
+            else:
+                lds_st(
+                    self.page + row + col * i32(4), fx.Vector(source.convert(items[t]))
+                )
 
     def operand(self, buf, t, m, koff):
         at = (
@@ -326,14 +342,38 @@ class Gemm(TraceInvariant):
     def operands(self, buf, t, koff):
         return [self.operand(buf, t, m, koff) for m in range(SLICES)]
 
-    def multiply(self, buf, loaded, acc, weights):
+    def multiply(self, buf, loaded, acc, weights, f4=False):
         """`acc` plus the chunk in LDS buffer `buf` times the weight loads
         `loaded` (one a weight tile)."""
+        if f4:
+            return self._multiply_f4(buf, loaded, acc)
         return self.mma_tiles(
             acc,
             lambda: [weights.operands(w) for w in loaded],
             lambda t: self.operands(buf, t, weights.koff),
         )
+
+    def _multiply_f4(self, buf, loaded, acc):
+        """`multiply` on the raw codes that `put(f4=True)` staged: one
+        16x16x128 MXFP4 MFMA a (weight tile, token tile), the lane's scale
+        bytes as its scales."""
+        b = []
+        for t in range(self.tiles):
+            row = (
+                (buf * i32(self.tiles) + i32(t)) * i32(TILE) + self.lane % i32(TILE)
+            ) * i32(XSTRIDE)
+            b.append(
+                (
+                    lds_ld(self.page + row + self.group * i32(4), 4),
+                    lds_ld(self.page + row + i32(CHUNK // 8) + self.group),
+                )
+            )
+        sched_barrier()
+        acc = [list(r) for r in acc]
+        for t, (codes, sc) in enumerate(b):
+            for mt, (data, code) in enumerate(loaded):
+                acc[mt][t] = mfma_f4(data, codes, acc[mt][t], fx.Int32(code), sc)
+        return acc
 
     def stage(self, source, weights, rows, first, count: int, i):
         """The activation and weight loads of chunk `first + min(i, count - 1)`."""
@@ -451,20 +491,21 @@ class Gemm(TraceInvariant):
 
     def _unrolled(self, source, weights, rows, first, count: int):
         depth = min(DEPTH, count)
+        f4 = native(source, weights)
         acc = [[zeros(4) for _ in range(self.tiles)] for _ in rows]
-        staged = [
-            self.stage(source, weights, rows, first, count, i32(i))
-            for i in range(depth)
-        ]
-        self.put(i32(0), staged[0][0], source)
+        staged = []
+        for i in range(depth):
+            staged.append(self.stage(source, weights, rows, first, count, i32(i)))
+            sched_barrier()
+        self.put(i32(0), staged[0][0], source, f4)
         lds_barrier()
         for c in range(count):
             if c + depth < count:
                 nxt = c + depth
                 staged.append(self.stage(source, weights, rows, first, count, i32(nxt)))
-            acc = self.multiply(i32(c % 2), staged[c][1], acc, weights)
+            acc = self.multiply(i32(c % 2), staged[c][1], acc, weights, f4)
             if c + 1 < count:
-                self.put(i32(1 - c % 2), staged[c + 1][0], source)
+                self.put(i32(1 - c % 2), staged[c + 1][0], source, f4)
             lds_barrier()
         return acc
 
@@ -478,18 +519,20 @@ def _gemm_loop(gemm, source, weights, rows, first, count):
     is copied at the back edge, and a copy waits out the loads in flight).
     Chunks past `count` re-issue the last one."""
     depth = DEPTH
+    f4 = native(source, weights)
     acc = [[zeros(4) for _ in range(gemm.tiles)] for _ in rows]
-    slots = [
-        gemm.stage(source, weights, rows, first, count, i32(i)) for i in range(depth)
-    ]
-    gemm.put(i32(0), slots[0][0], source)
+    slots = []
+    for i in range_constexpr(depth):
+        slots.append(gemm.stage(source, weights, rows, first, count, i32(i)))
+        sched_barrier()  # chunk by chunk: the loop's waits count in issue order
+    gemm.put(i32(0), slots[0][0], source, f4)
     lds_barrier()
     for g in range(i32(0), i32(count // depth), i32(1)):
         for j in range_constexpr(depth):
             c = g * i32(depth) + i32(j)
             buf = c % i32(2)
-            acc = gemm.multiply(buf, slots[j][1], acc, weights)
-            gemm.put(i32(1) - buf, slots[(j + 1) % depth][0], source)
+            acc = gemm.multiply(buf, slots[j][1], acc, weights, f4)
+            gemm.put(i32(1) - buf, slots[(j + 1) % depth][0], source, f4)
             sched_barrier()
             new = gemm.stage(source, weights, rows, first, count, c + i32(depth))
             slots = slots[:j] + [new] + slots[j + 1 :]
@@ -497,9 +540,9 @@ def _gemm_loop(gemm, source, weights, rows, first, count):
     base = count // depth * depth
     for j in range_constexpr(count % depth):
         buf = i32((base + j) % 2)
-        acc = gemm.multiply(buf, slots[j][1], acc, weights)
+        acc = gemm.multiply(buf, slots[j][1], acc, weights, f4)
         if const_expr(j + 1 < count % depth):
-            gemm.put(i32(1) - buf, slots[j + 1][0], source)
+            gemm.put(i32(1) - buf, slots[j + 1][0], source, f4)
             lds_barrier()
     return acc
 
