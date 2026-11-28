@@ -433,6 +433,8 @@ class Gemm(TraceInvariant):
         ops = operands(0)
         for t in range(self.tiles):
             ahead = operands(t + 1) if t + 1 < self.tiles else None
+            if ahead is not None or t == 0:
+                sched_barrier()
             for m in range(SLICES):
                 for mt in range(len(acc)):
                     acc[mt][t] = mfma_bf16(a[mt][m], ops[m], acc[mt][t])
