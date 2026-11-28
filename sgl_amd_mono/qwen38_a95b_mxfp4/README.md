@@ -19,12 +19,14 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | SGLang steps | decode and NEXTN verify |
 | widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with or without the fused shared expert. `layer_block` also replaces K2 at the widths of `spec.LAYER_WIDTHS` (2, 3 and 5 to 8) with the fused shared expert, and of `spec.LAYER_WIDTHS_F0` (3, 6 and 8) with the bf16 shared expert. 16 for the split launch, in a decode step. 32 for the wide launches, from `spec.WIDE`, with or without the fused shared expert. |
 | launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2 (`layer_block` in place of K2 at the widths of `LAYER_WIDTHS` or `LAYER_WIDTHS_F0`). A verify step of 1 to 8 rows has 92, one K2 or `layer_block` launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. A step of 32 rows has 92, one wide launch for each decoder layer. In a decode step of 32 rows, the wide launch of a GDN layer also runs the GDN front, so SGLang runs only the 23 attention blocks. |
-| other steps | SGLang's forward runs prefill, extend, the steps wider than 8 except 16 and 32, and the MTP draft model |
+| other steps | SGLang's forward runs prefill, extend and the steps wider than 8 except 16 and 32 |
+| MTP draft | `draft.py`: K2 runs the tail of the draft layer in the draft extend and draft decode steps of 1 to 8 rows |
 
 | file | contents |
 | --- | --- |
 | `__init__.py` | `HF_CONFIG`, the Qwen3.8 config values that K1 and K2 need. The spec refuses a model with other values. |
 | `spec.py` | the `MonoSpec`, its refusal reasons, the build and the forward `_Built.forward` |
+| `draft.py` | the `MonoSpec` of the MTP draft model `Qwen3_5ForCausalLMMTP`, its build and its forward |
 | `check.py` | check mode, which `SGLANG_AMD_MONO_CHECK=1` turns on |
 | `gfx950/gdn.py` | K1 as the FlyDSL kernel `gdn_pre`, its build key `K1Build` and its scratch layout |
 | `gfx950/layer.py` | K2 as the FlyDSL kernel `layer_post`, its build key `K2Build`, its scratch layout and the FP4 GEMV helpers that K1 also uses |
@@ -59,6 +61,15 @@ With NEXTN, SGLang runs the MTP layer of Qwen3.8 as a draft model. The target mo
 decode steps. A verify step scores the last accepted token and the draft tokens of each request. `_Built.forward` runs
 it as a decode step, with one row for each token. The K2 kernels do not change. With 3 draft steps, a request has 4
 rows, so K2 serves the verify steps of 1 and 2 requests.
+
+The MTP draft model has one full-attention layer with the MoE of Qwen3.8. `draft.py` runs K2 as the tail of that layer
+in each draft step of 1 to 8 rows: a draft extend step of 1 or 2 requests (4 or 8 rows), and a draft decode step of 1
+to 8 requests. SGLang runs the input fusion (`fc`), the input norm, the attention, the final norm and the logits. The
+draft steps do not use the verify keys of the runtime, so a wrapper in front of the forward of the draft routes them.
+Each other draft step runs SGLang's forward. The attention writes the KV cache of the draft, and K2 keeps no state, so
+the two paths can follow each other in any order. A draft with a config other than `HF_CONFIG` (for example the draft
+of Qwen3.5-A17B, which has the same class) keeps SGLang's forward. The draft needs sgl-project/sglang#53137: without
+it, SGLang's capture check refuses the draft runner.
 
 A verify step does not use K1, so SGLang also runs the first part of each GDN layer. SGLang keeps the SSM state of
 each draft token and can roll back a rejected token. K1 updates the state in place and keeps no copies.

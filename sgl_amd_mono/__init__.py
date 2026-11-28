@@ -34,6 +34,9 @@ SPECS = {
         None,
     ): "sgl_amd_mono.minimax.spec:SPEC",
     ("Qwen3_5MoeForCausalLM", None): "sgl_amd_mono.qwen38_a95b_mxfp4.spec:SPEC",
+    # Qwen3.8's MTP draft routes its own steps (qwen38_a95b_mxfp4/draft.py); a draft
+    # with another config (Qwen3.5-A17B) keeps its forward
+    ("Qwen3_5ForCausalLMMTP", None): "sgl_amd_mono.qwen38_a95b_mxfp4.draft:SPEC",
     ("KimiK3ForConditionalGeneration", None): "sgl_amd_mono.kimi_k3.spec:SPEC",
     ("KimiK31ForConditionalGeneration", None): "sgl_amd_mono.kimi_k31.spec:SPEC",
     (

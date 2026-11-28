@@ -5,7 +5,8 @@ GDN launch and layer_block in graph 16, with and without the fused shared expert
 batch that steps past 8 rows and back (a short GSM8K run, for gross failures);
 NEXTN verify steps of 4 rows run K1v and K2, of 8 rows K1v and layer_block, of 16
 rows layer_block and of 32 rows the wide launches (with the fused shared expert,
-layer_block runs at 2, 3, 5 to 8 and 16 rows); the tokens of covered steps
+layer_block runs at 2, 3, 5 to 8 and 16 rows), and the NEXTN draft's steps of 1
+to 8 rows K2 as its layer's tail (draft.py); the tokens of covered steps
 scored again by the normal prefill path (KL consistency); each covered layer
 against SGLang's layer (check mode, with the split GDN launch and layer_block at
 16 rows, and at 32 rows the wide launches with the GDN front in a decode step:
@@ -14,8 +15,8 @@ sgl-project/sglang#43839, with SGLang's bf16 shared expert and with the fused
 shared expert of sgl-project/sglang#41899 (layer_block at 3 and 8 rows in both);
 the NEXTN verify steps of 4 and 8 rows with and without the fused shared expert
 (K1v's core rows, conv windows and ReplaySSM ring records against SGLang's
-verify); and a fault on one rank that stops the server before any token of the
-failed step is sent."""
+verify), and the draft's K2 in the same servers; and a fault on one rank that
+stops the server before any token of the failed step is sent."""
 
 import json
 import math
@@ -191,6 +192,10 @@ class TestMonokernelVerify(CustomTestCase):
         self.assertGreater(metrics["score"], GSM8K_BOUND)
         log = Path(self.err.name).read_text() + Path(self.out.name).read_text()
         self.assertIn("K1 (K1v, 4 draft tokens)", log)
+        # the draft's captured graphs: draft extend and draft decode steps
+        self.assertIn("fused shared expert on), routed by the spec's wrapper", log)
+        for key in ("('DRAFT_EXTEND_V2', 1, 4)", "('DECODE', 8, 8)"):
+            self.assertIn(f"monokernel qwen38_a95b_mxfp4 MTP draft runs {key}", log)
 
 
 class TestMonokernelCheck(CustomTestCase):
@@ -233,7 +238,9 @@ class TestMonokernelCheck(CustomTestCase):
         # 1, 3 and 8 rows run widths 1, 3 and 8, 16 rows the split launch
         # (checked as k1) and layer_block (checked as k2), and 32 rows the wide
         # launches; 3 and 8 rows run layer_block too (LAYER_WIDTHS, LAYER_WIDTHS_F0);
-        # with `verify` (NEXTN), 1 and 2 requests run verify steps of 4 and 8 rows
+        # with `verify` (NEXTN), 1 and 2 requests run verify steps of 4 and 8 rows,
+        # and the draft's K2 runs draft extend steps of 4 and 8 rows and draft
+        # decode steps of 1 and 2 (draft.py; the draft runs eagerly too)
         widths = (1, 2) if verify else (1, 3, 8, 16, 32)
         para = "The river valley archive lists the flood height of every year. "
         with (
@@ -278,6 +285,10 @@ class TestMonokernelCheck(CustomTestCase):
         seen = {(kind, int(rows)) for kind, rows, _ in checks}
         if verify:
             want = {(kind, rows) for kind in ("k1v", "k2") for rows in (4, 8)}
+            # 1 and 2 rows: the draft decode steps only
+            want |= {("k2", 1), ("k2", 2)}
+            for key in ("('DRAFT_EXTEND_V2', 2, 8)", "('DECODE', 2, 2)"):
+                self.assertIn(f"qwen38_a95b_mxfp4 MTP draft runs {key}", log)
         else:
             want = {(kind, rows) for kind in ("k1", "k2") for rows in (1, 3, 8)}
             want |= {("k1", 16), ("k2", 16), ("wide", 32)}
