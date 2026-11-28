@@ -653,7 +653,7 @@ def sum_partials4(part, plan, tokens: int, token, row):
     return total
 
 
-def fold(g, gemm, plan, part, counter0, finish, done=None, begin=None):
+def fold(g, gemm, plan, part, counter0, finish, done=None, begin=None, mark=None):
     """Split-K units whose row group's last arriving unit sums the group's
     partials and finishes them: `finish(group, first_row, lane, acc)` with the
     summed accumulators of each weight tile, in the epilogue's layout, then
@@ -661,7 +661,8 @@ def fold(g, gemm, plan, part, counter0, finish, done=None, begin=None):
     lane)` (when given) runs on the last arriver before each tile's partial
     loads, to issue loads `finish` needs alongside them. Returns the
     (epilogue, after) pair of `gemm_units`; `counter0` is the first of the
-    plan's `groups` fold counters."""
+    plan's `groups` fold counters. `mark()` (a traced build's stamp) runs
+    before each arrival."""
     epilogue = partial_epilogue(gemm, plan, part)
 
     @traced
@@ -687,6 +688,8 @@ def fold(g, gemm, plan, part, counter0, finish, done=None, begin=None):
 
     @traced
     def after(group, split):
+        if const_expr(mark is not None):
+            mark()
         if fold_arrive(g, counter0 + group, plan.splits):
             last(group)
 

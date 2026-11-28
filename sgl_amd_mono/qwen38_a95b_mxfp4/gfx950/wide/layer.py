@@ -223,14 +223,16 @@ def phase_names(key) -> list[str]:
             "gdn_proj+recur" if key.kind == "gdn" else "qkv_proj",
         ]
     out = ["start"] + (["first_combine"] if key.first else [])
+    # "<gemm>_gemm": CTA 0's GEMM unit, before its fold arrival
     if key.kind == "gdn":
-        out += ["gdn_proj+conv", "gdn_recur", "out"]
+        out += ["proj_gemm", "gdn_proj+conv", "gdn_recur", "out_gemm", "out"]
     elif key.kind == "gdn_back":
-        out += (["core_quant"] if key.out != "bf16" else []) + ["out"]
+        out += (["core_quant"] if key.out != "bf16" else []) + ["out_gemm", "out"]
     else:
-        out += ["o_proj"]
-    out += ["allreduce+combine"]
-    out += moe.PHASES + ["allreduce+combine"]
+        out += ["o_proj_gemm", "o_proj"]
+    # the exchange's stamps: CTA 0 reduces line 0 and combines row 0
+    exchange = ["reduce_poll", "reduce_push", "gather_poll", "combine"]
+    out += exchange + moe.PHASES + exchange
     if key.qkv_tail:
         out += ["qkv_proj"]
     return out
@@ -434,9 +436,12 @@ def build(key: LayerBuild):
 
             def stamp(name):
                 if const_expr(key.trace):
+                    # a stamp traced in two branches (the long and the short
+                    # K slices of a split-K unit) takes one slot
+                    if const_expr(names[-1:] != [name]):
+                        names.append(name)
                     if (bid == 0) & (tid == 0):
-                        st(trace, layer * TRACE_WORDS + len(names), memrealtime())
-                    names.append(name)
+                        st(trace, layer * TRACE_WORDS + len(names) - 1, memrealtime())
 
             def end_phase(name, issue=None):
                 """The phase's grid barrier; `issue()` (the next phase's first
@@ -461,7 +466,8 @@ def build(key: LayerBuild):
                 """The owner half of the exchange, after the producers' pushes
                 (every wave of the grid)."""
                 gather = all_reduce(push.kind)[1]
-                ex_.reduce_lines(g, push, gather, g.spread, BLOCKS * WAVES)
+                mark = stamp if key.trace else None
+                ex_.reduce_lines(g, push, gather, g.spread, BLOCKS * WAVES, mark)
 
             def combine(xch, weight, q4, first=False):
                 out = norm.Out(scr.res, scr.x, scr.x4, scr.x4s, q4)
@@ -474,6 +480,7 @@ def build(key: LayerBuild):
                     S,
                     key.eps,
                     emb if first else None,
+                    mark=stamp if key.trace and not first else None,
                 )
 
             if const_expr(key.first and not key.split):
@@ -496,9 +503,7 @@ def build(key: LayerBuild):
                 reduce(push)
                 combine(read, n_next, _q4(key.next_q4))
                 if const_expr(key.trace or key.qkv_tail):
-                    end_phase(
-                        "allreduce+combine" if key.trace else "mlp+allreduce+combine"
-                    )
+                    end_phase("combine" if key.trace else "mlp+allreduce+combine")
                 if const_expr(key.qkv_tail):
                     attn_.qkv_proj(
                         g, gemm, w_qkv, scr.x, scr.qkv_out, scr.part, S, FOLD_PROJ
@@ -509,12 +514,16 @@ def build(key: LayerBuild):
             def back(weights, source, k, name="out+allreduce+combine"):
                 push, read = all_reduce(ATTN)
                 tile = ex_.GroupTile(gl.aux.ptr, S)
-                gdn.out(g, gemm, weights, source, scr.part, tile, push, k, FOLD_OUT)
+                gemm_name = name.removesuffix("+allreduce+combine")
+                mark = (lambda: stamp(f"{gemm_name}_gemm")) if key.trace else None
+                gdn.out(
+                    g, gemm, weights, source, scr.part, tile, push, k, FOLD_OUT, mark
+                )
                 if const_expr(key.trace):
-                    end_phase(name.removesuffix("+allreduce+combine"))
+                    end_phase(gemm_name)
                 reduce(push)
                 combine(read, n_post, "plain")
-                end_phase("allreduce+combine" if key.trace else name)
+                end_phase("combine" if key.trace else name)
                 mlp_half()
 
             if const_expr(key.kind == "gdn"):
@@ -569,7 +578,8 @@ def build(key: LayerBuild):
                     )
                     stamp("gdn_proj+recur")
                 else:
-                    gdn.proj(g, gemm, w, b, S, FOLD_PROJ)
+                    mark = (lambda: stamp("proj_gemm")) if key.trace else None
+                    gdn.proj(g, gemm, w, b, S, FOLD_PROJ, mark=mark)
                     # the first unit's state, in the barrier's wait
                     h = end_phase("gdn_proj+conv", lambda: gdn.recur_first(g, b, S))
                     gdn.recur(g, w, b, aux_f32, S, key.gdn_eps, core_of(key), h)

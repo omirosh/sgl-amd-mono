@@ -302,11 +302,12 @@ def push_line(g, xch, group, blk, vals):
 
 
 @traced
-def reduce_lines(g, sc, ga, wave_id, waves: int):
+def reduce_lines(g, sc, ga, wave_id, waves: int, mark=None):
     """The owner half of a two-shot all-reduce: wave `wave_id` (of `waves`
     over the grid) takes lines `wave_id, wave_id + waves, ..` of this rank's
     owned groups, adds the scatter `sc`'s copies in rank order and pushes
-    the bf16 sum to every rank through the gather `ga`."""
+    the bf16 sum to every rank through the gather `ga`. `mark(name)` (a
+    traced build's stamp) marks the end of the poll and of the push."""
     lines = OWNED * sc.lpg
     for i in range(wave_id, fx.Int32(lines), waves):
         group = sc.rank * fx.Int32(OWNED) + i // fx.Int32(sc.lpg)
@@ -314,6 +315,8 @@ def reduce_lines(g, sc, ga, wave_id, waves: int):
         token = blk * fx.Int32(TOKENS) + g.lane // 8
         tk = fx.min(token, fx.Int32(sc.rows - 1))
         gates = wait_lines(g, sc, [(group, blk)])
+        if const_expr(mark is not None):
+            mark("reduce_poll")
         loads = [
             sc.get(fx.Int32(s), group, tk, g.lane % 8, gates[s]) for s in range(sc.tp)
         ]
@@ -321,6 +324,8 @@ def reduce_lines(g, sc, ga, wave_id, waves: int):
         for s in range_constexpr(1, sc.tp):
             acc = [acc[e] + loads[s][e] for e in range(8)]
         push_line(g, ga, group, blk, acc)
+        if const_expr(mark is not None):
+            mark("reduce_push")
 
 
 @traced

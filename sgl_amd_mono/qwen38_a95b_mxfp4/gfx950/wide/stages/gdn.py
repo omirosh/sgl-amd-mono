@@ -173,7 +173,7 @@ def ba_weights(w):
 
 
 @traced
-def proj(g, gemm, w, b, rows: int, fold0: int, pending=None, tag=None):
+def proj(g, gemm, w, b, rows: int, fold0: int, pending=None, tag=None, mark=None):
     """The input projection and its conv. `w`: `qkvz` (and `qkvz_s`),
     `ba` (bf16), `conv` ([CONV_DIM, 4] bf16); `b`: `x` (and the MXFP4
     rows `x4` / `x4s`), `qkv`, `z`, `ba` (partials), `part`,
@@ -183,24 +183,24 @@ def proj(g, gemm, w, b, rows: int, fold0: int, pending=None, tag=None):
     With `tag` (resident widths) the outputs are tagged
     pairs the recurrence polls, with no grid barrier between: `qkv` holds
     `[rows, QKVZ / 2]` (bf16 pair, tag) pairs, z included, `ba` the
-    partials' (value, tag) pairs."""
+    partials' (value, tag) pairs. `mark`: `tiled.fold`'s."""
     plan = proj_plan()
     if g.bid < i32(plan.units):
         if const_expr(gemm.resident):
-            _proj_resident(g, gemm, w, b, rows, fold0, pending, tag)
+            _proj_resident(g, gemm, w, b, rows, fold0, pending, tag, mark)
         else:
-            _proj_streamed(g, gemm, w, b, rows, fold0, pending)
+            _proj_streamed(g, gemm, w, b, rows, fold0, pending, mark)
     else:
         _ba_units(g, gemm, w, b, tag)
 
 
-def _proj_resident(g, gemm, w, b, rows: int, fold0: int, pending, tag):
+def _proj_resident(g, gemm, w, b, rows: int, fold0: int, pending, tag, mark):
     plan = proj_plan()
 
     def finish(group, first, lane, acc):
         conv_rows(w, b, rows, first + lane // 16 * 4, lane, acc, gemm.tiles, tag)
 
-    epilogue, after = tiled.fold(g, gemm, plan, b.part, fold0, finish)
+    epilogue, after = tiled.fold(g, gemm, plan, b.part, fold0, finish, mark=mark)
     tiled.gemm_units(
         g.bid,
         BLOCKS,
@@ -234,7 +234,7 @@ def _ba_units(g, gemm, w, b, tag):
     )
 
 
-def _proj_streamed(g, gemm, w, b, rows: int, fold0: int, pending):
+def _proj_streamed(g, gemm, w, b, rows: int, fold0: int, pending, mark):
     """`proj` past `tiled.RESIDENT_MAX`. The conv's inputs do not depend on
     the projection, so they leave the group's fold chain: the slots load
     before the GEMM. Up to `CONV_LATE_ROWS` the last arriver issues the taps
@@ -260,7 +260,7 @@ def _proj_streamed(g, gemm, w, b, rows: int, fold0: int, pending):
         conv_rows(w, b, rows, row, lane, acc, gemm.tiles, loads=staged[0])
 
     epilogue, after = tiled.fold(
-        g, gemm, plan, b.part, fold0, finish, begin=begin if late else None
+        g, gemm, plan, b.part, fold0, finish, begin=begin if late else None, mark=mark
     )
 
     def staging_epilogue(unit, split, first_row, lane, acc):
@@ -796,10 +796,10 @@ def out_weights(w_out, w_out_s, fmt: str, shuffled: bool, k: int = VALUE_DIM):
     return tiled.Fp4Weights(w_out, w_out_s, HIDDEN, k, shuffled)
 
 
-def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int):
+def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int, mark=None):
     """`source @ weights.T` (K = `k`) to the exchange `xch`: each
     64-column group's last arriving unit sums its slices into the LDS
-    `tile` and pushes the group's lines."""
+    `tile` and pushes the group's lines. `mark`: `tiled.fold`'s."""
     plan = out_plan(k)
 
     def finish(group, first, lane, acc):
@@ -810,5 +810,5 @@ def out(g, gemm, weights, source, part, tile, xch, k: int, fold0: int):
         ex_.push_tile(g, xch, tile, group)
         fx.barrier()
 
-    epilogue, after = tiled.fold(g, gemm, plan, part, fold0, finish, done)
+    epilogue, after = tiled.fold(g, gemm, plan, part, fold0, finish, done, mark=mark)
     tiled.gemm_units(g.bid, BLOCKS, gemm, source, weights, plan, epilogue, after)

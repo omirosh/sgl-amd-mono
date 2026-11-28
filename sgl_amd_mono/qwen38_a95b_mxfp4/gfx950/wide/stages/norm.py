@@ -92,11 +92,14 @@ class Out(TraceInvariant):
 
 
 @traced
-def combine(g, xch, out, w, lds, rows: int, eps: float, emb=None, res_in=None):
+def combine(
+    g, xch, out, w, lds, rows: int, eps: float, emb=None, res_in=None, mark=None
+):
     """`xch`: the exchange whose lines hold `y`; None: `y` is `emb`
     ([rows, HIDDEN] bf16) added to `res_in` (same), or without `res_in`
     the first layer's residual. The sum is stored to `out.res`; `w`: the
-    norm weight [HIDDEN] bf16; `lds`: `LDS_WORDS` f32 words."""
+    norm weight [HIDDEN] bf16; `lds`: `LDS_WORDS` f32 words. `mark(name)`
+    (a traced build's stamp) marks the end of the exchange's poll."""
     col = g.tid * i32(COLS)
     wv = [unpack_bf16x8(ld_i32x4(w, col // 2 + 4 * q)) for q in range(4)]
     for row in range(g.bid, i32(rows), i32(BLOCKS)):
@@ -120,6 +123,8 @@ def combine(g, xch, out, w, lds, rows: int, eps: float, emb=None, res_in=None):
             group = g.tid // 2
             seg0 = (g.tid % 2) * 4
             gates = ex_.wait_row(g, xch, row, group)
+            if const_expr(mark is not None):
+                mark("gather_poll")
             for q in range_constexpr(4):
                 y = ex_.row_sum(xch, row, group, seg0 + q, gates)
                 z += [old[q][e] + bf16_round(y[e]) for e in range(8)]
