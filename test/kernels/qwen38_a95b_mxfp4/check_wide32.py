@@ -31,7 +31,8 @@ stock rounding points (``wide_reference``):
   expert (``time_kinds``); with ``--trace`` also, on the traced builds, the time
   of each phase; ``--router-splits=A,B`` sets the router's K splits with and
   without the fused shared expert, ``--proj-splits=N`` the K splits of the GDN
-  in-projection (1 or 2 against 3; timing A/Bs, not checked here).
+  in-projection (1 or 2 against 3), ``--gemm-depth=N`` the K chunks of loads in
+  flight of the streamed GEMMs (against 3; timing A/Bs, not checked here).
 
 The MoE is checked on the kernel's own MXFP4 input rows (``x4``): the
 reference's input differs from the kernel's in a few bf16 ulps, which flip MXFP4
@@ -60,6 +61,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide import grid
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide import layer as W
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide.stages import gdn as WG
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide.stages import moe as WM
+from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide.stages import tiled as WT
 from sgl_amd_mono.qwen38_a95b_mxfp4.spec import _compile_only
 
 WIDTHS = (17, 32)
@@ -671,7 +673,7 @@ def time_kinds(
             f" {parts}; the GDN front in the launch {t['gdn'][0] - t['gdn_back'][0]:.1f} us"
             + (", traced builds" if trace else "")
             + f", router splits {WM.ROUTER_SPLITS if fse else WM.ROUTER_SPLITS_F0}"
-            + f", proj splits {WG.PROJ_SPLITS}"
+            + f", proj splits {WG.PROJ_SPLITS}, GEMM depth {WT.DEPTH}"
         )
         for name, ps in phases.items():
             log(
@@ -729,6 +731,8 @@ def main():
             # the [b | a] units start after the projection's units
             WG.PROJ_SPLITS = int(a[14:])
             WG.BA_CTA0 = WG.proj_plan().units
+        if a.startswith("--gemm-depth="):
+            WT.DEPTH = int(a[13:])
     if "--time" in sys.argv[1:]:
         fails = []
         for fse in (True, False):

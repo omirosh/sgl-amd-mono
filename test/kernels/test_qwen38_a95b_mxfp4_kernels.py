@@ -183,6 +183,19 @@ class TestQwen38MoeK2(CustomTestCase):
         args = ("--time", "--trace", "--proj-splits=1")
         self.assertEqual(_run("check_wide32.py", *args, ranks=8), 0)
 
+    def _trace_depth(self, depth):
+        args = ("--time", "--trace", f"--gemm-depth={depth}")
+        self.assertEqual(_run("check_wide32.py", *args, ranks=8), 0)
+
+    def test_wide32_trace_k4(self):
+        self._trace_depth(4)
+
+    def test_wide32_trace_k6(self):
+        self._trace_depth(6)
+
+    def test_wide32_trace_k8(self):
+        self._trace_depth(8)
+
 
 @unittest.skipIf(_gfx950_gpus() < 8, "needs 8 gfx950 GPUs")
 class TestQwen38MoeD2(CustomTestCase):
