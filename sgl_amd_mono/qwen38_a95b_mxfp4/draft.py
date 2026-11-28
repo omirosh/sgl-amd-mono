@@ -196,7 +196,8 @@ class _Draft:
                 ref = {"out": lm.fc(x)[0]}
                 numerics.compare("fc", layer.layer_id, s, ref, {"out": h})
         if self.mrope and positions.ndim == 1:
-            positions = positions.expand(3, -1)
+            # the Triton rope reads a token stride of 1
+            positions = positions.contiguous().expand(3, -1)
         self.epoch[:1].add_(1)
         core = self._core(layer, positions, layer.input_layernorm(h), fb)
         out, res = self._k2(0, layer, core, h, s, check)

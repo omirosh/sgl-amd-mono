@@ -222,6 +222,14 @@ def test_an_fc_the_split_does_not_cover_stays_sglangs(fc):
     assert mtp._fc_slice(fc, SimpleNamespace(tp_rank=0, tp_size=2)) is None
 
 
+def test_strided_positions_give_the_triton_rope_a_token_stride_of_1(monkeypatch):
+    lm = _Lm()
+    _, calls = _draft(lm, monkeypatch)
+    fb, pos = _step("DECODE", 2, 2), torch.arange(4)[::2]
+    lm.forward(fb.input_ids, pos, fb)
+    assert calls[0][1].stride() == (0, 1) and torch.equal(calls[0][1][2], pos)
+
+
 @pytest.mark.parametrize("section", [None, []], ids=["no-mrope", "empty-section"])
 def test_a_draft_without_mrope_keeps_its_positions(monkeypatch, section):
     lm = _Lm()
