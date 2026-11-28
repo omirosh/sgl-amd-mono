@@ -169,7 +169,7 @@ class TestMonokernelVerify(CustomTestCase):
             terminate_and_kill_process_tree(cls.process)
 
     def test_gsm8k_past_the_largest_width(self):
-        # 8 requests at a time: verify steps of 4 to 32 rows, K1v at 4 and 8,
+        # 8 requests at a time: verify steps of 4 to 32 rows, K1v at 4, 8 and 16,
         # K2 at 4, layer_block at 8 and 16, the wide launches at 32
         metrics = _gsm8k(8)
         print(f"{metrics=}")
@@ -203,13 +203,13 @@ class TestMonokernelCheck(CustomTestCase):
         self.assertIn("16 K1, 4 K2, 14 layer_block, 2 split and 5 wide launches", log)
 
     def test_verify_steps_on_the_replayssm_ring(self):
-        # NEXTN verify steps of 1 and 2 requests (4 and 8 rows): K1v on SGLang's
-        # ReplaySSM ring, then K2
+        # NEXTN verify steps of 1, 2 and 4 requests (4, 8 and 16 rows): K1v on
+        # SGLang's ReplaySSM ring (two launches at 16 rows), then K2
         log = self._check(NEXTN, verify=True)
         self.assertIn("K1 (K1v, 4 draft tokens)", log)
 
     def test_verify_steps_on_the_replayssm_ring_with_the_fused_shared_expert(self):
-        # K1v, then K2 at 4 rows and layer_block at 8 (checked as k2)
+        # K1v, then K2 at 4 rows and layer_block at 8 and 16 (checked as k2)
         log = self._check([*NEXTN, "--enforce-shared-experts-fusion"], verify=True)
         self.assertIn("K1 (K1v, 4 draft tokens)", log)
 
@@ -218,8 +218,8 @@ class TestMonokernelCheck(CustomTestCase):
         # 1, 3 and 8 rows run widths 1, 3 and 8, and 16 rows layer_block (checked
         # as k2); with `fse`, 3 and 8 rows run layer_block too, 16 rows also the
         # split launch (checked as k1), and 32 rows the wide launches; with
-        # `verify` (NEXTN), 1 and 2 requests run verify steps of 4 and 8 rows
-        widths = (1, 2) if verify else (1, 3, 8, 16, 32) if fse else (1, 3, 8, 16)
+        # `verify` (NEXTN), 1, 2 and 4 requests run verify steps of 4, 8 and 16 rows
+        widths = (1, 2, 4) if verify else (1, 3, 8, 16, 32) if fse else (1, 3, 8, 16)
         para = "The river valley archive lists the flood height of every year. "
         with (
             tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
@@ -262,7 +262,7 @@ class TestMonokernelCheck(CustomTestCase):
             print(f"{name}: min {min(vs):.6g} max {max(vs):.6g} ({len(vs)} checks)")
         seen = {(kind, int(rows)) for kind, rows, _ in checks}
         if verify:
-            want = {(kind, rows) for kind in ("k1v", "k2") for rows in (4, 8)}
+            want = {(kind, rows) for kind in ("k1v", "k2") for rows in (4, 8, 16)}
         else:
             want = {(kind, rows) for kind in ("k1", "k2") for rows in (1, 3, 8)}
             want.add(("k2", 16))
