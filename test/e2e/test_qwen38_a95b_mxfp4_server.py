@@ -7,13 +7,12 @@ batch that steps past 8 rows and back (a short GSM8K run, for gross failures);
 NEXTN verify steps of up to 8 rows run K2, of 16 rows layer_block and of 32 rows
 the wide launches (with the fused shared expert); the tokens of covered steps
 scored again by the normal prefill path (KL consistency); each covered layer
-against SGLang's layer (check mode), with the MXFP4 GDN projections of
-sgl-project/sglang#43839, also with the fused shared expert of
-sgl-project/sglang#41899 (and at 16 rows the split GDN launch and layer_block,
-at 32 the wide launches, with the GDN front in a decode step: its conv and SSM
-state rows checked too); and a fault on one rank that stops the server before
-any token of the failed step is
-sent."""
+against SGLang's layer (check mode, and at 32 rows the wide launches with the
+GDN front in a decode step: its conv and SSM state rows checked too), with the
+MXFP4 GDN projections of sgl-project/sglang#43839, with SGLang's bf16 shared
+expert and with the fused shared expert of sgl-project/sglang#41899 (and at 16
+rows the split GDN launch and layer_block); and a fault on one rank that stops
+the server before any token of the failed step is sent."""
 
 import json
 import math
@@ -170,16 +169,18 @@ class TestMonokernelVerify(CustomTestCase):
 class TestMonokernelCheck(CustomTestCase):
     def test_each_covered_layer_within_its_numerics(self):
         # SGLang quantizes the GDN projections to MXFP4 by default
-        # (sgl-project/sglang#43839), so K1 runs qq and K2 oq
-        log = self._check()
+        # (sgl-project/sglang#43839), so K1 runs qq and K2 oq; 32 rows run the
+        # wide launches with the bf16 shared expert (16 rows the normal path)
+        log = self._check(["--max-running-requests", "32"], widths=(1, 3, 8, 32))
         self.assertRegex(log, r"Online MXFP4 GDN in_proj_qkvz,out_proj: [1-9]")
+        self.assertIn("0 split and 5 wide launches", log)
 
     def test_each_covered_layer_with_the_fused_shared_expert(self):
         # sgl-project/sglang#41899 quantizes the BF16 shared expert and fuses it as
         # routed expert 512, so K2 runs fse; without the fusion SGLang only warns
         log = self._check(
             ["--enforce-shared-experts-fusion", "--max-running-requests", "32"],
-            wide=True,
+            widths=(1, 3, 8, 16, 32),
         )
         self.assertIn("Quantizing the BF16 shared expert to MXFP4 while loading", log)
         # one in_proj_qkvz format: a split launch for layer 0 and one for the
@@ -189,12 +190,11 @@ class TestMonokernelCheck(CustomTestCase):
         # before a GDN layer, and the last layer
         self.assertIn("layer_block, 2 split and 5 wide launches", log)
 
-    def _check(self, extra_args=(), wide=False):
+    def _check(self, extra_args=(), widths=(1, 3, 8)):
         # SGLANG_AMD_MONO_CHECK (eager) runs SGLang's layer next to each launch;
-        # 1, 3 and 8 rows run widths 1, 3 and 8, and with `wide` 16 rows run
-        # the split launch (checked as k1) and layer_block (checked as k2), and 32
-        # rows the wide launches
-        widths = (1, 3, 8, 16, 32) if wide else (1, 3, 8)
+        # 1, 3 and 8 rows run widths 1, 3 and 8, 16 rows the split launch
+        # (checked as k1) and layer_block (checked as k2), and 32 rows the wide
+        # launches
         para = "The river valley archive lists the flood height of every year. "
         with (
             tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
