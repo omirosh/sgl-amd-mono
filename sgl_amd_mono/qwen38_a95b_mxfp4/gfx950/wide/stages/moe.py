@@ -67,6 +67,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     traced,
     uniform,
     wave_max,
+    wave_sum,
     zeros,
 )
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.wide.grid import TraceInvariant
@@ -284,6 +285,7 @@ def route(g, part, route_buf, rows: int, fse: bool = True):
     the bf16 gate). `route_buf`: [rows * SLOTS] ids, then [rows * SLOTS] f32
     weights."""
     plan = router_plan(fse)
+    assert plan.splits <= 64, "route: a lane a split's shared gate"
     first = g.lane * PER
     index = [first + i32(p) for p in range(PER)]
     for row in range(g.spread, rows, BLOCKS * WAVES):
@@ -300,24 +302,24 @@ def route(g, part, route_buf, rows: int, fse: bool = True):
             ]
             for s in range(plan.splits)
         ]
-        shared = [
-            ld(
-                part,
-                (i32(s * rows) + row) * i32(plan.padded) + shared_row(fse),
-                fx.Float32,
-                cm=CM_DEV,
-            )
-            for s in range(plan.splits)
-        ]
+        # lane s loads split s's shared gate with the loads above: loads that
+        # only `lane == 0` uses sink into its branch, a second round trip
+        # after the top-k
+        mine = g.lane < i32(plan.splits)
+        shared = ld(
+            part,
+            (mine.select(g.lane, i32(0)) * i32(rows) + row) * i32(plan.padded)
+            + shared_row(fse),
+            fx.Float32,
+            cm=CM_DEV,
+        )
+        sg = wave_sum(mine.select(shared, fx.Float32(0.0)))
         values = []
         for p in range_constexpr(PER):
             tot = vec[0][p // 4][p % 4]
             for s in range_constexpr(1, plan.splits):
                 tot = tot + vec[s][p // 4][p % 4]
             values.append(bf16_round(tot))
-        sg = shared[0]
-        for s in range_constexpr(1, plan.splits):
-            sg = sg + shared[s]
         picks = []
         for _ in range_constexpr(TOPK):
             best_v, best_i = values[0], index[0]
