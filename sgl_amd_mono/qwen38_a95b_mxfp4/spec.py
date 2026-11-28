@@ -215,9 +215,11 @@ NUMERICS = Numerics(
         "k1.core.cosine": 0.9999,
         "k1.conv.cosine": 0.9999,
         "k1.state.cosine": 0.9999,
-        # K1v against SGLang's verify kernel: SGLang takes the checkpoint terms
-        # as bf16 dot products, K1v in fp32
-        "k1v.core.cosine": 0.9999,
+        # K1v against SGLang's verify kernel: with a 16-bit checkpoint, SGLang's
+        # ring verify rounds the normed q to bf16 for its checkpoint dots, K1v
+        # keeps it fp32 as SGLang's decode does. On real data SGLang's core is
+        # up to 2% from float64, K1v under 1e-5
+        "k1v.core.cosine": 0.999,
         "k1v.conv.cosine": 0.9999,
         "k1v.d.cosine": 0.999,
         "k1v.k.cosine": 0.9999,
