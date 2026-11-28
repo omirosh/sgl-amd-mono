@@ -201,7 +201,7 @@ def unshuffle_scale(sc):
     )
 
 
-def gdn(x, w, conv, state, idx, T=1, eps=1e-6, xq=None):
+def gdn(x, w, conv, state, idx, T=1, eps=1e-6, xq=None, qb=False):
     """The GDN layer of SGLang's decode (T = 1) or target verify (T draft tokens
     a request: rows r T .. r T + T - 1, from the request's state) from the normed
     input rows `x` to the gated core, in float64 at the stock path's bf16 points
@@ -213,6 +213,9 @@ def gdn(x, w, conv, state, idx, T=1, eps=1e-6, xq=None):
 
     `xq`: the dequantized MXFP4 rows that the in_proj_qkvz GEMM reads, in place
     of `quant_act(x)` (a launch that quantized them itself).
+
+    `qb`: round the normed, scaled q to bf16, as SGLang's ring verify
+    (`gdn_replayssm_spec_decode`) does with a 16-bit checkpoint.
 
     Returns the core and, for SGLang's kernel on the same inputs, the conv
     output (q | k | v), z, b and a (bf16-valued float64)."""
@@ -251,6 +254,7 @@ def gdn(x, w, conv, state, idx, T=1, eps=1e-6, xq=None):
             q = mixed[t, :key].view(nk, hd)
             k = mixed[t, key : 2 * key].view(nk, hd)
             q = q * torch.rsqrt(q.pow(2).sum(-1, keepdim=True) + 1e-6) * hd**-0.5
+            q = bf(q) if qb else q
             k = k * torch.rsqrt(k.pow(2).sum(-1, keepdim=True) + 1e-6)
             q, k = q[heads], k[heads]
             v = mixed[t, 2 * key :].view(nv, hd)

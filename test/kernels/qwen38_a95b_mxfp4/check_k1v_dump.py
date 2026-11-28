@@ -3,7 +3,8 @@
 (``check.dump_k1v``). For each dump, SGLang's verify core and K1v's core against
 the float64 GDN layer (``wide_reference.gdn``) for each draft token, once on the
 norm of the unrounded residual sum and once on SGLang's normed rows, and the
-MXFP4 input codes that differ between the two norms."""
+MXFP4 input codes that differ between the two norms. The third reference rounds
+the normed q to bf16, as SGLang's ring verify does with a 16-bit checkpoint."""
 
 import glob
 
@@ -51,8 +52,12 @@ def main():
             f"(largest in a row {int(moved.max())})",
             flush=True,
         )
-        for name, x in (("own norm", x_own), ("SGLang's norm", x_sg)):
-            ref = R.gdn(x, w, conv, state, loc, T, 1e-6)[0]
+        for name, x, qb in (
+            ("own norm", x_own, False),
+            ("SGLang's norm", x_sg, False),
+            ("SGLang's norm, q in bf16", x_sg, True),
+        ):
+            ref = R.gdn(x, w, conv, state, loc, T, 1e-6, qb=qb)[0]
             for side, label in (("ref", "SGLang"), ("got", "K1v")):
                 c = d[side]["core"].double()
                 per = " ".join(
