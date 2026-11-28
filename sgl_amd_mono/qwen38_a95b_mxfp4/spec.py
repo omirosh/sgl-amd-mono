@@ -1190,12 +1190,36 @@ def _scratch(keys: dict, size, device) -> dict:
     return {w: torch.zeros(n, dtype=torch.uint8, device=device) for w, n in out.items()}
 
 
+def _guard(device, deadline_s) -> torch.Tensor:
+    """The guard block: word 0 the step epoch, then the wait deadline."""
+    from sgl_amd_mono.common import guard
+
+    epoch = torch.zeros(guard.GUARD_WORDS, dtype=torch.int32, device=device)
+    ticks = guard.deadline_ticks(deadline_s)
+    lo = ticks & 0xFFFFFFFF
+    epoch[guard.GUARD_DEADLINE] = lo - (1 << 32) if lo >= 1 << 31 else lo
+    epoch[guard.GUARD_DEADLINE + 1] = ticks >> 32
+    return epoch
+
+
+def _peer(nbytes: int, p, device):
+    """A zeroed peer buffer of ``nbytes`` on each rank of ``p``'s TP group.
+    Collective: every rank builds it at the same point."""
+    from sgl_amd_mono.common.peer import PeerBuffer
+
+    group = p.tp_group.cpu_group
+    peer = PeerBuffer(nbytes, group, p.tp_rank, p.tp_size, device)
+    peer.bytes.zero_()
+    torch.cuda.synchronize()
+    torch.distributed.barrier(group=group)  # no peer writes before its owner zeroed
+    return peer
+
+
 def _build(model, hf_config, ctx) -> _Built:
     from sglang.srt.configs.mamba_utils import mamba2_state_dtype
     from sglang.srt.runtime_context import get_parallel, get_spec
 
     from sgl_amd_mono.common import guard
-    from sgl_amd_mono.common.peer import PeerBuffer
     from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import gdn
     from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layer as k2
     from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono import blocks
@@ -1274,23 +1298,14 @@ def _build(model, hf_config, ctx) -> _Built:
         for oq, oh in out_formats
     }
     builds_wide = _builds_wide(model, layers, ctx.widths)
-    epoch = torch.zeros(guard.GUARD_WORDS, dtype=torch.int32, device=device)
-    ticks = guard.deadline_ticks(ctx.deadline_s)
-    lo = ticks & 0xFFFFFFFF
-    epoch[guard.GUARD_DEADLINE] = lo - (1 << 32) if lo >= 1 << 31 else lo
-    epoch[guard.GUARD_DEADLINE + 1] = ticks >> 32
-    # collective: every rank builds it at the same point
-    group = p.tp_group.cpu_group
+    epoch = _guard(device, ctx.deadline_s)
     if builds_wide:
         nbytes = W.peer_buffer_bytes(tp)
     elif wide_keys:
         nbytes = blocks.peer_buffer_bytes()
     else:
         nbytes = k2.peer_buffer_bytes()
-    peer = PeerBuffer(nbytes, group, rank, tp, device)
-    peer.bytes.zero_()
-    torch.cuda.synchronize()
-    torch.distributed.barrier(group=group)  # no peer writes before its owner zeroed
+    peer = _peer(nbytes, p, device)
     k2_scratch = _scratch(
         k2_keys | wide_keys,
         lambda k: (
