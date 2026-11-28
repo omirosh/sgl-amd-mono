@@ -28,7 +28,8 @@ stock rounding points (``wide_reference``):
   word and its flag reaches every rank;
 - ``--time`` (only this): the time of a ``gdn``, a ``gdn_back`` and an ``attn``
   launch at 32 rows, MXFP4 GDN projections, with the fused and the bf16 shared
-  expert (``time_kinds``).
+  expert (``time_kinds``); with ``--trace`` also, on the traced builds, the time
+  of each phase.
 
 The MoE is checked on the kernel's own MXFP4 input rows (``x4``): the
 reference's input differs from the kernel's in a few bf16 ulps, which flip MXFP4
@@ -516,7 +517,14 @@ def check_front(fmt, rows=32, slots=40, fse=True):
 
 
 def time_kinds(
-    fmt="mxfp4", fse=True, rows=32, layers=4, rounds=10, replays=20, slots=64
+    fmt="mxfp4",
+    fse=True,
+    rows=32,
+    layers=4,
+    rounds=10,
+    replays=20,
+    slots=64,
+    trace=False,
 ):
     """``--time``: one wide launch of each kind at ``rows`` rows, rank 0. A CUDA
     graph runs a step of ``layers`` launches of one kind (the epoch add of
@@ -527,7 +535,12 @@ def time_kinds(
     and state would. ``gdn`` (the decode front, then the tail) minus
     ``gdn_back`` (the tail on a given core) is the GDN front's time in the
     launch. The router weights are random, so the rows pick about uniform
-    experts."""
+    experts.
+
+    ``trace``: the traced builds (``LayerBuild.trace``, a grid barrier after
+    each phase, so a little slower), and then ``replays`` single replays: CTA
+    0's stamps give each phase's time, the median over the replays and the
+    launches after the first (the first has its own phases)."""
     qq = fmt != "bf16"
     q4 = W.q4_of(fmt) if qq else "none"
     se = "fused" if fse else "bf16"
@@ -537,6 +550,9 @@ def time_kinds(
         "gdn_back": [key("gdn_back", rows, fmt, fse=fse)] * layers,
         "attn": [key("attn", rows, "bf16", fse=fse)] * layers,
     }
+    if trace:
+        arms = {n: [replace(k, trace=True) for k in ks] for n, ks in arms.items()}
+    stamps = torch.zeros(layers, W.TRACE_WORDS, dtype=torch.int64, device=DEV)
     if not compile_keys(sorted({k for ks in arms.values() for k in ks}, key=repr)):
         raise SystemExit("a rank failed to compile the timed keys")
     shared, mine = gen(DEV, 5150), gen(DEV, 5200 + rank)
@@ -584,10 +600,10 @@ def time_kinds(
                 ws[n],
                 norms[2 * n + 1],
                 norms[2 * n + 2],
-                fronts[n] if front else None,
+                (fronts[n] if front else {}) | {"trace": stamps},
             )
 
-    t, bad = {}, []
+    t, phases, bad = {}, {}, []
     try:
         for name, ks in arms.items():
             cols = L.ATTN_CORE if name == "attn" else L.VALUE_DIM
@@ -619,6 +635,22 @@ def time_kinds(
                 bad.append(f"{name}: guard error words {words}")
                 break
             t[name] = (statistics.median(us), min(us), max(us))
+            if trace:
+                names = ["gap"] + W.phase_names(ks[1])[1:]
+                cols = len(names)
+                spans = []
+                for _ in range(replays):
+                    graph.replay()
+                    torch.cuda.synchronize()
+                    s = stamps.cpu()
+                    for n in range(1, layers):
+                        prev = s[n - 1, len(W.phase_names(ks[n - 1])) - 1]
+                        row = torch.cat([prev.view(1), s[n, :cols]])
+                        spans.append((row[1:] - row[:-1]).tolist())
+                phases[name] = [
+                    (p, statistics.median(v[i] for v in spans) / 100)
+                    for i, p in enumerate(names)
+                ]
             del graph
     finally:
         side.close()
@@ -633,7 +665,14 @@ def time_kinds(
             f"time ({rows} rows, {fmt} GDN projections, {se} shared expert, rank 0, the"
             f" median of {rounds} rounds of {replays} replays of {layers} launches):"
             f" {parts}; the GDN front in the launch {t['gdn'][0] - t['gdn_back'][0]:.1f} us"
+            + (", traced builds" if trace else "")
         )
+        for name, ps in phases.items():
+            log(
+                f"phases of {name} ({se} shared expert, rank 0, CTA 0, us): "
+                + ", ".join(f"{p} {v:.1f}" for p, v in ps)
+                + f"; sum {sum(v for _, v in ps):.1f}"
+            )
     return [] if ok else [f"time ({rows} rows, {fmt}, {se} shared expert)"]
 
 
@@ -680,7 +719,7 @@ def main():
         fails = []
         for fse in (True, False):
             dist.barrier()
-            fails += time_kinds(fse=fse)
+            fails += time_kinds(fse=fse, trace="--trace" in sys.argv[1:])
         for f in fails:
             log(f"FAIL {f}")
         dist.destroy_process_group()
