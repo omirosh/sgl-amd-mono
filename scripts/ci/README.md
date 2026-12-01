@@ -19,7 +19,9 @@ nodes:
   PR test runs get the image check only weekly. Saturday's
   **weekly** run has every benchmark with the monokernels on and off, for every
   model in full, and the models marked `weekly` too: GLM-5.3-Flash and
-  Qwen3.5-397B-A17B (the PR test covers every change to them), and
+  Qwen3.5-397B-A17B (the PR test covers every change to them),
+  Qwen3.8-2.4T-A95B (in full; InferenceX does not benchmark it, so the PR test
+  does not run it), and
   Kimi-K3.1, Muse-Spark and MiniMax-M3.1-Flash (their unit, kernel and timing
   tests: none has a checkpoint or launches the CI nodes can serve yet). The
   deprecated DeepSeek-V4-Pro and Kimi-K3 run only when dispatched with `models`.

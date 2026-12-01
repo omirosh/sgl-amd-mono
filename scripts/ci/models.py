@@ -465,9 +465,11 @@ MODELS = {
     },
     "qwen38_a95b_mxfp4": {
         "name": "Qwen3.8-2.4T-A95B (MXFP4)",
-        # Not in the PR test or the nightly: InferenceX does not benchmark it. A
-        # dispatch with models=qwen38_a95b_mxfp4 still runs it.
+        # the weekly run only (Saturdays): InferenceX does not benchmark it, so it
+        # is not in the PR test or the nightly. A dispatch with
+        # models=qwen38_a95b_mxfp4 still runs it.
         "pr": False,
+        "weekly": True,
         "packages": ["qwen38_a95b_mxfp4"],
         "tp": 8,
         "paths": {
