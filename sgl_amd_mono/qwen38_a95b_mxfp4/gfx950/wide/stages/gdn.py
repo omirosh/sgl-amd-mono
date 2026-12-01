@@ -474,11 +474,12 @@ def head_base(b, slot, vh):
     return b.ssm + (fx.Int64(s) * b.ssm_stride + fx.Int64(vh) * HEAD_ELEMS) * es
 
 
-def load_head(b, unit, at):
+def load_head(b, unit, at, slot=None):
     """This thread's 16 state quads (f32) of value head `unit % NV` of row
-    `unit // NV`."""
+    `unit // NV`; `slot` its state slot (loaded here if None)."""
     row, vh = unit // NV, unit % NV
-    slot = uniform(ld(b.st_idx, row, fx.Int32, cm=CM_DEV))
+    if const_expr(slot is None):
+        slot = uniform(ld(b.st_idx, row, fx.Int32, cm=CM_DEV))
     hb = head_base(b, slot, vh)
     if b.state_bf16:
         return [ld(hb, a, fx.BFloat16, 4, cm=CM_NT).to(fx.Float32) for a in at]
@@ -521,11 +522,15 @@ def recur(g, w, b, lds, rows: int, eps: float, core: str, h=None, tag=None):
         h = recur_first(g, b, rows)
     for unit in range(g.bid, units, BLOCKS):
         row, vh = unit // NV, unit % NV
-        slot = uniform(ld(b.st_idx, row, fx.Int32, cm=CM_DEV))
+        nu = (i32(unit) + BLOCKS < units).select(unit + BLOCKS, unit)
+        # the slots load with the stage's loads, and their readfirstlane
+        # (which waits for the load) follows the stage
+        slots = [ld(b.st_idx, r, fx.Int32, cm=CM_DEV) for r in (row, nu // NV)]
         stage(g, w, b, lds, rows, row, vh, tag)
+        slot = uniform(slots[0])
         q = lds_ld(lds + Q_AT + k0, 4, fx.Float32)
         k = lds_ld(lds + K_AT + k0, 4, fx.Float32)
-        nxt = load_head(b, (i32(unit) + BLOCKS < units).select(unit + BLOCKS, unit), at)
+        nxt = load_head(b, nu, at, uniform(slots[1]))
         if slot > 0:
             hb = head_base(b, slot, vh)
             head(g, nw, h, hb, at, q, k, lds, rp, kq, eps, b.state_bf16)
@@ -560,6 +565,10 @@ def stage(g, w, b, lds, rows: int, row, vh, tag):
             ),
         ),
     )
+    # the gate weights load with the partials: loads that only the gate
+    # lanes use sink into their branch, after the partials' sum
+    a_log_w = ld(w.a_log, vh, fx.Int32)
+    dt_w = ld(w.dt_bias, vh // 2, fx.Int32)
     gl = fx.max(t - 128, i32(0))
     live = (t >= 128) & (gl < 2 * bplan.splits)
     j, s = gl // bplan.splits, gl % bplan.splits
@@ -597,9 +606,9 @@ def stage(g, w, b, lds, rows: int, row, vh, tag):
             lds_st(lds + V_AT + (t - 64) * 4, fx.Vector.from_elements(x, fx.Float32))
     # the gates: wave 2's lane halves sum beta's and the decay's partials
     tot = _row_sum(live.select(part, fx.Float32(0.0)))
+    a_log = uniform(a_log_w).bitcast(fx.Float32)
+    dt = bf_lo(uniform(dt_w) >> ((vh % 2) * 16))
     if live & (s == 0):
-        a_log = ld(w.a_log, vh, fx.Float32)
-        dt = bf_lo(ld(w.dt_bias, vh // 2, fx.Int32) >> ((vh % 2) * 16))
         v = bf16_round(tot)
         gate = (j == 0).select(sigmoid(v), exp(-exp(a_log) * softplus(v + dt)))
         lds_st(lds + G_AT + j, gate)
