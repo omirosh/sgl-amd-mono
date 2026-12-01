@@ -561,8 +561,9 @@ def build(key: LayerBuild):
                     stamp("gdn_proj+recur")
                 else:
                     gdn.proj(g, gemm, w, b, S, FOLD_PROJ)
-                    end_phase("gdn_proj+conv")
-                    gdn.recur(g, w, b, aux_f32, S, key.gdn_eps, core_of(key))
+                    # the first unit's state, in the barrier's wait
+                    h = end_phase("gdn_proj+conv", lambda: gdn.recur_first(g, b, S))
+                    gdn.recur(g, w, b, aux_f32, S, key.gdn_eps, core_of(key), h)
                     end_phase("gdn_recur")
                     source: tiled.Source = tiled.Source(scr.core, VALUE_DIM)
                     if const_expr(key.out != "bf16"):
