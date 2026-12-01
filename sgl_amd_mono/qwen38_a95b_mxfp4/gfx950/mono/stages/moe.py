@@ -42,6 +42,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     bf_hi,
     bf_lo,
     div_rn,
+    hadamard32_lds,
     hadamard32_quad,
     hw_exp2,
     ld_i32,
@@ -404,21 +405,31 @@ def quant_x(c, k, h32=False):
     (`c["shuffled"]`: the ASM FP4 GEMM's `per_1x32_f4_quant_hip`, RCEIL;
     else the Triton FP4 GEMM's `dynamic_mxfp4_quant`). With `h32` each block
     is rotated by Hadamard-32 first, as `per_1x32_f4_quant_hip` rotates it for
-    a projection whose weight sgl-project/sglang#46059 rotated."""
+    a projection whose weight sgl-project/sglang#46059 rotated. A rotated
+    quant with a block for each 2 lanes or more (from 4 rows) puts a whole
+    block on one lane, as `layer.quant_x` does."""
     s, tid, xl = c["S"], c["tid"], c["xl"]
     xrow = k + gemv.LDS_PAD
-    nq = s * k // 8
+    # fewer blocks on one lane each would leave SIMDs idle: 4 lanes a block then
+    n = 32 if h32 and s * k // 32 >= THREADS // 2 else 8  # elements a lane
+    nq = s * k // n
     for i in range_constexpr((nq + THREADS - 1) // THREADS):
         e = fx.min(tid + THREADS * i, nq - 1)
-        at = ((e // (k // 8)) * xrow + 8 * (e % (k // 8))) // 2
-        wv, code = _quad_scale(xl + at, c["shuffled"], h32, tid)
+        at = ((e // (k // n)) * xrow + n * (e % (k // n))) // 2
+        if const_expr(n == 32):
+            wvs, amax = hadamard32_lds(xl + at)
+            code = mx_scale(amax) if c["shuffled"] else mx_scale_round(amax)
+        else:
+            wv, code = _quad_scale(xl + at, c["shuffled"], h32, tid)
+            wvs = [wv]
         sc = pow2(code)
-        q = fx.Int32(0)
-        for d in range_constexpr(4):
-            q = pk_fp4_bf16(q, wv[d], sc, d)
-        ys = [pk_bf16_fp4(q, sc, d) for d in range(4)]
-        if tid + THREADS * i < nq:
-            fx.ptr_store(fx.Vector.from_elements(ys, fx.Int32), xl + at)
+        for w in range_constexpr(len(wvs)):
+            q = fx.Int32(0)
+            for d in range_constexpr(4):
+                q = pk_fp4_bf16(q, wvs[w][d], sc, d)
+            ys = [pk_bf16_fp4(q, sc, d) for d in range(4)]
+            if tid + THREADS * i < nq:
+                fx.ptr_store(fx.Vector.from_elements(ys, fx.Int32), xl + at + 4 * w)
     gpu.barrier()
 
 
