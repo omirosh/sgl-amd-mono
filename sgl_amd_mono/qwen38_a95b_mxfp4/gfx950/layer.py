@@ -610,8 +610,8 @@ def quant_x(c, k=HIDDEN, h32=False):
     16 B accesses), so the rotation and the amax need no other lane."""
     s, tid, xl = c["S"], c["tid"], c["xl"]
     xrow = k + gemv.LDS_PAD
-    # fewer blocks on one lane each would leave SIMDs idle: 4 lanes a block then
-    n = 32 if h32 and s * k // 32 >= THREADS // 2 else 8  # elements a lane
+    # with fewer blocks than lanes, one lane a block idles lanes and is slower: 4 lanes a block then
+    n = 32 if h32 and s * k // 32 >= THREADS else 8  # elements a lane
     nq = s * k // n
     for i in range_constexpr((nq + THREADS - 1) // THREADS):
         e = fx.min(tid + THREADS * i, nq - 1)
