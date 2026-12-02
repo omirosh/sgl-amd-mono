@@ -213,19 +213,18 @@ The spec also refuses these GDN settings, because K1 cannot run them:
 The spec accepts a layer with a bf16 shared expert, or with a fused shared expert and 513 routed experts. It refuses a
 layer with neither.
 
-On each rank, `_build` makes two K1 launches for each CUDA graph width of 1 to 8 and each `in_proj_qkvz` format of
-the model: bf16, MXFP4 or rotated MXFP4. One K1 launch is for layer 0, which has no residual input. The other K1
-launch is for the other GDN layers. `_build` also makes one K2 launch for each width of 1 to 8, each shared-expert
-layout and each `o_proj` or `out_proj` format of the model. When each layer has the fused shared expert, it makes one
-`layer_block` launch for the width 16 and each `o_proj` or `out_proj` format. Without the fused shared expert, a step
-of 16 rows runs SGLang's forward. With the fused shared expert, without speculative decoding and with 16 in the widths,
-`_build` also makes the split launches: one for layer 0 and one for the other GDN layers, for each `in_proj_qkvz` format. It compiles
-them all before the first step. With the MXFP4 projections, K2 and `layer_block` run `oq` on the GDN layers, with
-`oh` when SGLang rotates them, and the bf16 build on the full-attention layers. Each layer runs the launch of its own
-format.
-The log shows "Qwen3.8 monokernel: N K1, M K2, L layer_block and S split launches (widths [...], decode) in T s". With
-speculative decoding, `_build` makes no K1 launch and no split launch, and the log shows "verify" instead of "decode". In the NEXTN test,
-each request has 4 rows, so the widths are 4, 8 and 16.
+On each rank, `_build` makes two K1 launches for each CUDA graph width of 1 to 8 and each `in_proj_qkvz` format of the
+model: bf16, MXFP4 or rotated MXFP4. One K1 launch is for layer 0, which has no residual input. The other K1 launch is
+for the other GDN layers. `_build` also makes one K2 launch for each width of 1 to 8, each shared-expert layout and each
+`o_proj` or `out_proj` format of the model. When each layer has the fused shared expert, it makes one `layer_block`
+launch for the width 16 and each `o_proj` or `out_proj` format. Without the fused shared expert, a step of 16 rows runs
+SGLang's forward. With the fused shared expert, without speculative decoding, with 16 in the widths and with no rotated
+GDN projection, `_build` also makes the split launches: one for layer 0 and one for the other GDN layers, for each
+`in_proj_qkvz` format. It compiles them all before the first step. With the MXFP4 projections, K2 and `layer_block` run
+`oq` on the GDN layers, with `oh` when SGLang rotates them, and the bf16 build on the full-attention layers. Each layer
+runs the launch of its own format. The log shows "Qwen3.8 monokernel: N K1, M K2, L layer_block and S split launches
+(widths [...], decode) in T s". With speculative decoding, `_build` makes no K1 launch and no split launch, and the log
+shows "verify" instead of "decode". In the NEXTN test, each request has 4 rows, so the widths are 4, 8 and 16.
 
 SGLang uses only the CUDA graph key of a step to choose between the monokernel and SGLang's forward. The key gives the
 width, which is the number of requests times the rows of each request. Thus each rank makes the same choice, and a
