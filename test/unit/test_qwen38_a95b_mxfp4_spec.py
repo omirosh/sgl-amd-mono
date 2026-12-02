@@ -299,3 +299,11 @@ def test_the_split_launch_runs_only_in_fse_decode_at_16_rows():
     assert not qwen._builds_split(fse, (8, 16), verify=True)
     assert not qwen._builds_split(fse, (8,), verify=False)
     assert not qwen._builds_split([_layer(0, fse=False)], (8, 16), verify=False)
+
+
+@pytest.mark.parametrize("proj", ["in_proj_qkvz", "out_proj"])
+def test_a_rotated_gdn_projection_runs_no_split_launch(proj):
+    layers = [_layer(i, fse=True, mxfp4=True) for i in range(2)]
+    assert qwen._builds_split(layers, (8, 16), verify=False)
+    getattr(layers[1].linear_attn, proj).quant_method = _Online(**ROTATED)
+    assert not qwen._builds_split(layers, (8, 16), verify=False)
