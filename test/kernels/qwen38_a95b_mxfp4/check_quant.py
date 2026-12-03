@@ -1,7 +1,8 @@
 """Check the MXFP4 activation quant of the kernels on one gfx950 GPU, bit for bit
 against AITER:
 
-- rot: ``hadamard32_quad`` gives the bf16 bits of the sgl-project/sglang#46059
+- rot: ``hadamard32_quad`` (a block on 4 lanes) and ``hadamard32`` (a block on
+  one lane) give the bf16 bits of the sgl-project/sglang#46059
   rotation, ROCm/aiter#6734's ``hadamard32_rotate`` (f32 butterfly stages 1 .. 16,
   times 1 / sqrt(32), rounded to bf16), on 2^20 values a seed and kind. With an
   exponent a block most f32 sums are exact; with an exponent an element they
@@ -9,7 +10,9 @@ against AITER:
 - quant: the rows that ``quant_x`` of K1 and K2 (``layer.py``) and of
   ``layer_block`` (``mono/stages/moe.py``) leaves in LDS are the dequantized
   ``per_1x32_f4_quant_hip(x, shuffle=False)``, plain and with
-  ``hadamard_rotate=True``, at the widths and K the kernels take. Each input has
+  ``hadamard_rotate=True``, at the widths and K the kernels take. Rotated, K1,
+  K2 at 8 rows and ``layer_block`` at 16 rows take a block a lane; K2 at 1 and
+  3 rows and ``layer_block`` at 1 row take 4 lanes a block. Each input has
   an outlier in every third block and a block of zeros (AITER starts the amax at
   1e-10, the kernels at 0).
 """
@@ -31,6 +34,7 @@ from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950 import layer
 from sgl_amd_mono.qwen38_a95b_mxfp4.gfx950.mono.ops import (
     bf_hi,
     bf_lo,
+    hadamard32,
     hadamard32_quad,
     ld,
     pack_bf16x8,
@@ -48,22 +52,29 @@ CASES = [("k12", k, s) for k in (HIDDEN, CORE) for s in (1, 3, MAXT)] + [
 SEEDS = range(4)
 
 
-def _rot_kernel(n):
-    keyed = (n, SOURCES)
+def _rot_kernel(n, quad):
+    keyed = (n, quad, SOURCES)
+    words = 4 if quad else 16  # a lane's 8 bf16 of its block, or the whole block
+    rot = hadamard32_quad if quad else lambda vs, tid: hadamard32(vs)
 
-    @flyc.kernel(name=f"qwen38_check_h32_n{n}", known_block_size=[THREADS, 1, 1])
+    @flyc.kernel(
+        name=f"qwen38_check_h32_n{n}_w{words}", known_block_size=[THREADS, 1, 1]
+    )
     def kr(x: Int64, y: Int64):
         _ = keyed
         tid = fx.thread_idx.x
-        at = (fx.block_idx.x * THREADS + tid) * 4  # a lane's 8 bf16: 4 words
-        wv = ld(x, at, n=4)
-        vs = [half(wv[d]) for d in range(4) for half in (bf_lo, bf_hi)]
-        st(y, at, pack_bf16x8(hadamard32_quad(vs, tid)))
+        at = (fx.block_idx.x * THREADS + tid) * words
+        wvs = [ld(x, at + 4 * q, n=4) for q in range(words // 4)]
+        vs = [half(wv[d]) for wv in wvs for d in range(4) for half in (bf_lo, bf_hi)]
+        r = rot(vs, tid)
+        for q in range_constexpr(words // 4):
+            st(y, at + 4 * q, pack_bf16x8(r[8 * q : 8 * q + 8]))
 
     @flyc.jit
     def launch(x: Int64, y: Int64, stream: fx.Stream = fx.Stream(None)):
         _ = keyed
-        kr(x, y).launch(grid=(n * 4 // THREADS,), block=(THREADS,), stream=stream)
+        grid = n * 16 // words // THREADS
+        kr(x, y).launch(grid=(grid,), block=(THREADS,), stream=stream)
 
     return launch
 
@@ -154,20 +165,21 @@ def _run(launch, x):
 
 def check_rot():
     bad = []
-    launch = _rot_kernel(ROT_BLOCKS)
     kinds = {
         "block": lambda seed: _input(1, ROT_BLOCKS * 32, seed).reshape(-1, 32),
         "element": lambda seed: _input_wide(ROT_BLOCKS, seed),
     }
-    for kind, make in kinds.items():
-        for seed in SEEDS:
-            x = make(seed)
-            y = _run(launch, x)
-            diff = int((y.view(torch.int16) != h32_ref(x).view(torch.int16)).sum())
-            name = f"rot {kind} seed {seed}"
-            print(f"{name}: {diff} of {y.numel()} bf16 differ", flush=True)
-            if diff:
-                bad.append(name)
+    for quad, form in ((True, "4 lanes"), (False, "1 lane")):
+        launch = _rot_kernel(ROT_BLOCKS, quad)
+        for kind, make in kinds.items():
+            for seed in SEEDS:
+                x = make(seed)
+                y = _run(launch, x)
+                diff = int((y.view(torch.int16) != h32_ref(x).view(torch.int16)).sum())
+                name = f"rot {form} {kind} seed {seed}"
+                print(f"{name}: {diff} of {y.numel()} bf16 differ", flush=True)
+                if diff:
+                    bad.append(name)
     return bad
 
 
