@@ -519,14 +519,16 @@ class _Split:
 
 def _builds_wide(model, layers, widths) -> bool:
     """Whether a WIDE-row step runs the wide launches: one shared-expert layout
-    (fused, or SGLang's bf16 shared expert) for every layer, and one eps for the
+    (fused, or SGLang's bf16 shared expert) for every layer, one eps for the
     input, post-attention and final norms (a launch's closing combine is the next
-    layer's input norm, with the post-attention eps)."""
+    layer's input norm, with the post-attention eps), and no rotated GDN
+    projection."""
     e1, _, e2 = _eps(layers)
     return (
         WIDE in widths
         and len({_fse(x.mlp) for x in layers}) == 1
         and e1 == e2 == model.model.norm.variance_epsilon
+        and not _rotates(layers)
     )
 
 
