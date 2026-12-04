@@ -414,3 +414,12 @@ def test_a_rotated_gdn_projection_runs_no_split_launch(proj):
     assert qwen._builds_split(layers, (8, 16), verify=False)
     getattr(layers[1].linear_attn, proj).quant_method = _Online(**ROTATED)
     assert not qwen._builds_split(layers, (8, 16), verify=False)
+
+
+@pytest.mark.parametrize("proj", ["in_proj_qkvz", "out_proj"])
+def test_a_rotated_gdn_projection_runs_no_wide_launch(proj):
+    widths = (*range(1, 9), 16, 32)
+    m, layers = _wide_model()
+    assert qwen._builds_wide(m, layers, widths)
+    getattr(layers[1].linear_attn, proj).quant_method = _Online(**ROTATED)
+    assert not qwen._builds_wide(m, layers, widths)
