@@ -514,12 +514,18 @@ def _builds_wide(model, layers, widths) -> bool:
     """Whether a WIDE-row step runs the wide launches: one shared-expert layout
     (fused, or SGLang's bf16 shared expert) for every layer, and one eps for the
     input, post-attention and final norms (a launch's closing combine is the next
-    layer's input norm, with the post-attention eps)."""
+    layer's input norm, with the post-attention eps). A wide launch quantizes the
+    rows of in_proj_qkvz and out_proj itself, without the Hadamard-32 rotation of
+    sgl-project/sglang#46059, so a rotated projection keeps the step on SGLang's
+    forward."""
     e1, _, e2 = _eps(layers)
+    gdn = [x.linear_attn for x in layers if _is_gdn(x)]
+    projections = [p for a in gdn for p in (a.in_proj_qkvz, a.out_proj)]
     return (
         WIDE in widths
         and len({_fse(x.mlp) for x in layers}) == 1
         and e1 == e2 == model.model.norm.variance_epsilon
+        and not any(rotated for _, rotated in map(_format, projections))
     )
 
 

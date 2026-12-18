@@ -17,7 +17,7 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | checkpoint | `amd/Qwen3.8-2.4T-A95B-Quark-MXFP4`, with MXFP4 routed experts, a bf16 shared expert and bf16 GDN projections |
 | GPU and TP | gfx950 on MI355X, TP 8 |
 | SGLang steps | decode and NEXTN verify |
-| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert and no rotated `in_proj_qkvz` only. 32 for the wide launches, from `spec.WIDE`, with or without the fused shared expert. |
+| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert and no rotated `in_proj_qkvz` only. 32 for the wide launches, from `spec.WIDE`, with or without the fused shared expert, and with no rotated GDN projection. |
 | launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2. A verify step of 1 to 8 rows has 92, one K2 launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. A step of 32 rows has 92, one wide launch for each decoder layer. In a decode step of 32 rows, the wide launch of a GDN layer also runs the GDN front, so SGLang runs only the 23 attention blocks. |
 | other steps | SGLang's forward runs prefill, extend, the steps wider than 8 except 16 and 32, the steps of 16 rows without the fused shared expert, and the MTP draft model |
 
@@ -118,7 +118,10 @@ step on K1 and `layer_block`.
 A step of 32 rows, decode or verify, runs one wide launch for each decoder layer. A full-attention layer runs the
 `attn` kind after the SGLang attention block up to the input of `o_proj`. In a verify step, a GDN layer runs the
 `gdn_back` kind after the SGLang GDN up to the input of `out_proj`. In a decode step, a GDN layer runs the `gdn` kind,
-which also runs the GDN front, as K1 does. A wide launch has 256 CTAs of 256 threads and runs its stages as phases with
+which also runs the GDN front, as K1 does. A wide launch quantizes the rows of `out_proj`, and of `in_proj_qkvz` in a
+decode step, without the Hadamard-32 rotation of
+[sglang#46059](https://github.com/sgl-project/sglang/pull/46059), so a rotated GDN projection keeps a 32-row step on
+SGLang's forward. A wide launch has 256 CTAs of 256 threads and runs its stages as phases with
 grid barriers between them:
 
 0. Only the `gdn` kind: `in_proj_qkvz` and `in_proj_ba` on the normed rows `x`, the conv with its state update, then
