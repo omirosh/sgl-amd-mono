@@ -397,8 +397,17 @@ def _proj_input(module, name: str):
 
 def _builds_split(layers, widths, verify) -> bool:
     """The 16-row decode steps run split launches: ``layer_block`` runs their
-    MLP half, so every layer needs the fused shared expert."""
-    return ML.SPLIT_MAX in widths and not verify and all(_fse(x.mlp) for x in layers)
+    MLP half, so every layer needs the fused shared expert. A split launch
+    quantizes the rows of its in_proj_qkvz itself, without the Hadamard-32
+    rotation of sgl-project/sglang#46059, so a rotated in_proj_qkvz keeps the
+    step on K1."""
+    fronts = (x.linear_attn.in_proj_qkvz for x in layers if _is_gdn(x))
+    return (
+        ML.SPLIT_MAX in widths
+        and not verify
+        and all(_fse(x.mlp) for x in layers)
+        and not any(rotated for _, rotated in map(_format, fronts))
+    )
 
 
 def _split_keys(layers, eps, gdn_eps, state_bf16, tp, fault_site, fault_after):

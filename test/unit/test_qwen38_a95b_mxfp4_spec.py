@@ -299,3 +299,10 @@ def test_the_split_launch_runs_only_in_fse_decode_at_16_rows():
     assert not qwen._builds_split(fse, (8, 16), verify=True)
     assert not qwen._builds_split(fse, (8,), verify=False)
     assert not qwen._builds_split([_layer(0, fse=False)], (8, 16), verify=False)
+
+
+def test_a_rotated_in_proj_qkvz_keeps_a_16_row_step_off_the_split_launch():
+    layers = [_layer(i, fse=True, mxfp4=True) for i in range(2)]
+    assert qwen._builds_split(layers, (8, 16), verify=False)
+    layers[1].linear_attn.in_proj_qkvz.quant_method = _Online(**ROTATED)
+    assert not qwen._builds_split(layers, (8, 16), verify=False)

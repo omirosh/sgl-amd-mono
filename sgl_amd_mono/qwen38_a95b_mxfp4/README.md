@@ -17,7 +17,7 @@ NEXTN verify step has one row for each token that it scores. GDN is Gated DeltaN
 | checkpoint | `amd/Qwen3.8-2.4T-A95B-Quark-MXFP4`, with MXFP4 routed experts, a bf16 shared expert and bf16 GDN projections |
 | GPU and TP | gfx950 on MI355X, TP 8 |
 | SGLang steps | decode and NEXTN verify |
-| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert only. |
+| widths | 1 to 8 for K1 and K2, from `layout.MAX_TOKENS`. 16 for `layer_block`, from `mono/layout.SPLIT_MAX`, with the fused shared expert only. 16 for the split launch, in a decode step with the fused shared expert and no rotated `in_proj_qkvz` only. |
 | launches per step | 161 on each rank in a decode step of 1 to 8 rows. Each of the 69 GDN layers runs K1 and K2, and each of the 23 full-attention layers runs K2. A verify step of 1 to 8 rows has 92, one K2 launch for each decoder layer. A decode step of 16 rows has 161. Each GDN layer runs a split launch and `layer_block`, and each full-attention layer runs `layer_block`. A verify step of 16 rows has 92, one `layer_block` launch for each decoder layer. |
 | other steps | SGLang's forward runs prefill, extend, the steps wider than 8 except 16, the steps of 16 rows without the fused shared expert, and the MTP draft model |
 
@@ -110,7 +110,10 @@ norm and GDN. The split launch is the `gdn` kind of `wide/layer.py` at 16 rows, 
 
 The split launch has no TP exchange. `layer_block` then reads the core output and the residual of the scratch. A pad
 row has a state index of 0 or less. The split launch writes no state for a pad row, and it writes a zero core row. A
-verify step of 16 rows runs SGLang's GDN, as a verify step of 1 to 8 rows does.
+verify step of 16 rows runs SGLang's GDN, as a verify step of 1 to 8 rows does. The `combine` phase quantizes the
+rows of `in_proj_qkvz` without the Hadamard-32 rotation of
+[sglang#46059](https://github.com/sgl-project/sglang/pull/46059), so a rotated `in_proj_qkvz` keeps a 16-row decode
+step on K1 and `layer_block`.
 
 A K1 launch has the same grid as K2. The table gives its stages in order.
 
