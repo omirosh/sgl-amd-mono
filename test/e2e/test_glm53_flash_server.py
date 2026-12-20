@@ -7,9 +7,11 @@ verify steps that check each request's page-table row is repeated; the tokens of
 covered steps scored again by the normal prefill path (KL consistency); each layer's launch against SGLang's own
 layer, and the tail's logits against SGLang's, under SGLANG_AMD_MONO_CHECK; on a
 bf16 KDA state (``--mamba-ssm-dtype bfloat16``), MTP's GSM8K and accept length and
-the SGLANG_AMD_MONO_CHECK layers; the hidden states a covered step returns; and a
-fault on one rank that stops the server before any token of the failed step is
-sent."""
+the SGLANG_AMD_MONO_CHECK layers; with ReplaySSM's spec mode, MTP5 verify steps of 3 to 8
+requests (18 to 48 rows) on the wide launch (GSM8K and the accept length of those
+steps); the hidden states a covered step returns; and a
+fault on one rank, in a narrow launch and in a wide one, that stops the server
+before any token of the failed step is sent."""
 
 import os
 import re
@@ -20,7 +22,14 @@ from types import SimpleNamespace
 
 import requests
 import torch
-from glm53_flash_server import ARGS, BF16_STATE, ENV, MODEL, MTP
+from glm53_flash_server import (
+    ARGS,
+    BF16_STATE,
+    ENV,
+    MODEL,
+    MTP,
+    WIDE_MTP,
+)
 from sglang.test.kl_test_utils import (
     test_input_output_logprobs_match_helper as assert_logprobs_match,
 )
@@ -32,6 +41,8 @@ from sglang.test.test_utils import (
     terminate_and_kill_process_tree,
 )
 
+from sgl_amd_mono.glm53_flash import wide
+
 LAUNCH_TIMEOUT = 3600
 # The normal path scores about 0.97 on GSM8K (thinking on); the bound is for gross
 # failures
@@ -42,6 +53,9 @@ KL_BOUND = 0.06
 # MTP (3 draft tokens) accepts about 3.3 tokens a step on this GSM8K run at TP4;
 # the bound is for gross failures
 MTP_ACCEPT_BOUND = 2.5
+# MTP5 (6 draft tokens) accepts about 3.7 tokens a step on GSM8K at TP4; the bound
+# is for gross failures
+WIDE_ACCEPT_BOUND = 3.0
 
 
 def _launch(extra_env=None, extra_args=(), log=None):
@@ -244,6 +258,49 @@ class TestMonokernelBf16State(CustomTestCase):
         _check_numerics(self, BF16_STATE)
 
 
+class TestMonokernelWide(CustomTestCase):
+    # --enable-linear-replayssm-spec: the wide launch replaces the narrow ones
+    def test_gsm8k_and_accept_length_on_the_wide_launch(self):
+        # 8 requests at a time: verify steps of 3 to 8 requests (18 to 48 rows) run
+        # the wide launch. A verify row that reads the wrong ReplaySSM ring entry or
+        # keys of its draft chain lowers the accept length before the score
+        with (
+            tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
+            tempfile.NamedTemporaryFile("w+", suffix=".err") as err,
+        ):
+            process = _launch(
+                extra_args=[*WIDE_MTP, "--watchdog-timeout", "1200"],
+                log=(out, err),
+            )
+            try:
+                metrics = _gsm8k(threads=8)
+            finally:
+                terminate_and_kill_process_tree(process)
+            err.seek(0)
+            out.seek(0)
+            log = err.read() + out.read()
+        # Each decode log line covers 40 steps. The run's last question or two
+        # decode alone on SGLang's path for many lines, so the accept length is
+        # taken from the lines with enough requests for the wide launch only
+        logs = re.findall(
+            r"Decode batch.*?#running-req: (\d+).*?accept len: ([\d.]+)", log
+        )
+        on_wide = [float(a) for n, a in logs if int(n) >= min(wide.REQ_BUCKETS)]
+        accept = sum(on_wide) / max(len(on_wide), 1)
+        print(
+            f"{metrics=} wide accept {accept:.3f} over {len(on_wide)} of {len(logs)} logs"
+        )
+        # unified memory (request-unit ring and scratch) refuses MTP on a DSA model,
+        # and host-only checkpoints (request-unit ring) need HiCache, which the
+        # monokernels refuse; test_glm53_flash_wide_spec.py covers both mappings
+        self.assertIn(
+            "KDA ring rows by state slot, verify scratch rows by batch position", log
+        )
+        self.assertGreaterEqual(len(on_wide), 20)
+        self.assertGreater(metrics["score"], GSM8K_BOUND)
+        self.assertGreater(accept, WIDE_ACCEPT_BOUND)
+
+
 def _lm_head() -> torch.Tensor:
     """The checkpoint's LM head [vocab, hidden]."""
     import json
@@ -298,68 +355,83 @@ class TestMonokernelHiddenStates(CustomTestCase):
         self.assertGreaterEqual(hits, rows - 1)
 
 
+def _check_stall_stops(test, fault, extra_args, n_requests):
+    """Rank 1 stalls (SGLANG_AMD_MONO_FAULT_INJECT ``fault``) at its first wait; at the
+    deadline (half the watchdog) it stops, and its peers stop on its flag, before any
+    token of the failed step reaches the client. Returns the server's log."""
+    with (
+        tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
+        tempfile.NamedTemporaryFile("w+", suffix=".err") as err,
+    ):
+        process = _launch(
+            extra_env={
+                "SGLANG_AMD_MONO_FAULT_INJECT": fault,
+                # the crash dumps (each rank's VRAM, py-spy of each scheduler with
+                # no timeout, a 60 s wait) can outlast the wait for the stop below
+                "HSA_DISABLE_COREDUMP_ON_EXCEPTION": "1",
+                "SGLANG_PYSPY_DUMP_BEFORE_CRASH": "0",
+                "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0",
+            },
+            extra_args=[*extra_args, "--watchdog-timeout", "20"],
+            log=(out, err),
+        )
+        try:
+            texts = []
+
+            def generate():
+                r = requests.post(
+                    DEFAULT_URL_FOR_TEST + "/generate",
+                    json={
+                        "text": ["Write a long essay about lighthouses."] * n_requests,
+                        "sampling_params": {
+                            "max_new_tokens": 1024,
+                            "temperature": 0,
+                            "ignore_eos": True,
+                        },
+                    },
+                    timeout=300,
+                )
+                if r.status_code == 200:
+                    texts.extend(item.get("text") for item in r.json())
+
+            try:
+                generate()
+            except requests.RequestException:
+                pass
+            test.assertFalse(any(texts), "a failed step's tokens reached the client")
+            deadline = time.time() + 300
+            while process.poll() is None and time.time() < deadline:
+                time.sleep(2)
+            test.assertIsNotNone(process.poll(), "the server kept running")
+            err.seek(0)
+            out.seek(0)
+            log = err.read() + out.read()
+            # a launch never runs on after a failed wait: it stops with a store
+            # to the null page, so the only faults are at address 0x0
+            faults = re.findall(r"faulting addr: (0x[0-9a-fA-F]+)", log)
+            test.assertTrue(faults, log[-2000:])
+            test.assertEqual(set(faults) - {"0x0"}, set(), faults)
+            return log
+        finally:
+            terminate_and_kill_process_tree(process)
+
+
 class TestMonokernelFault(CustomTestCase):
     expect_server_exit = True
 
     def test_a_stalled_rank_stops_the_server_without_tokens(self):
-        # past the warmup (20 steps of a width), rank 1 stalls at its first wait;
-        # at the deadline (half the watchdog) it stops, and its peers stop on its flag
-        with (
-            tempfile.NamedTemporaryFile("w+", suffix=".out") as out,
-            tempfile.NamedTemporaryFile("w+", suffix=".err") as err,
-        ):
-            process = _launch(
-                extra_env={
-                    "SGLANG_AMD_MONO_FAULT_INJECT": "1:1:20",
-                    # the crash dumps (each rank's VRAM, py-spy of each scheduler with
-                    # no timeout, a 60 s wait) can outlast the wait for the stop below
-                    "HSA_DISABLE_COREDUMP_ON_EXCEPTION": "1",
-                    "SGLANG_PYSPY_DUMP_BEFORE_CRASH": "0",
-                    "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0",
-                },
-                extra_args=["--watchdog-timeout", "20"],
-                log=(out, err),
-            )
-            try:
-                texts = []
+        # past the warmup (20 steps of a width)
+        _check_stall_stops(self, "1:1:20", [], 2)
 
-                def generate():
-                    r = requests.post(
-                        DEFAULT_URL_FOR_TEST + "/generate",
-                        json={
-                            "text": ["Write a long essay about lighthouses."] * 2,
-                            "sampling_params": {
-                                "max_new_tokens": 1024,
-                                "temperature": 0,
-                                "ignore_eos": True,
-                            },
-                        },
-                        timeout=300,
-                    )
-                    if r.status_code == 200:
-                        texts.extend(item.get("text") for item in r.json())
 
-                try:
-                    generate()
-                except requests.RequestException:
-                    pass
-                self.assertFalse(
-                    any(texts), "a failed step's tokens reached the client"
-                )
-                deadline = time.time() + 300
-                while process.poll() is None and time.time() < deadline:
-                    time.sleep(2)
-                self.assertIsNotNone(process.poll(), "the server kept running")
-                err.seek(0)
-                out.seek(0)
-                log = err.read() + out.read()
-                # a launch never runs on after a failed wait: it stops with a store
-                # to the null page, so the only faults are at address 0x0
-                faults = re.findall(r"faulting addr: (0x[0-9a-fA-F]+)", log)
-                self.assertTrue(faults, log[-2000:])
-                self.assertEqual(set(faults) - {"0x0"}, set(), faults)
-            finally:
-                terminate_and_kill_process_tree(process)
+class TestMonokernelWideFault(CustomTestCase):
+    def test_a_rank_stalled_in_the_wide_launch_stops_the_server(self):
+        # 4 requests: verify steps of 24 rows on the wide launch. The stall is in a
+        # step's first launch (layer 3's seam before its attention) past its
+        # bucket's 60th step: the warmup and the graph captures run a bucket fewer
+        # than 20 times
+        log = _check_stall_stops(self, "1:1:60", WIDE_MTP, 4)
+        self.assertIn("[glm53 wide] warmup", log)
 
 
 if __name__ == "__main__":
