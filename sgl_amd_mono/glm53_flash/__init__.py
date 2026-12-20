@@ -9,6 +9,9 @@ ca328e297b, Apache-2.0), whose kernel comes from ROCm/aiter#6173 at c39b56c36
 origin.
 """
 
+# The SGLang names this module reads (test/unit/test_contract.py pins them)
+SGLANG_READS = {"srt/configs/mamba_utils.py": ("mamba2_state_dtype",)}
+
 # GLM-5.3-Flash's text-model shapes, routing and activation, which the kernel builds in
 HF_CONFIG = dict(
     model_type="glm5_next_text",
@@ -51,3 +54,42 @@ LINEAR_ATTN_CONFIG = dict(
     short_conv_kernel_size=4,
     gate_lower_bound=-5.0,
 )
+
+
+def checkpoint_reasons(hf_config) -> list[str]:
+    """Where ``hf_config``'s text model differs from the shapes the launches build."""
+    text = getattr(hf_config, "text_config", hf_config)
+    linear = getattr(text, "linear_attn_config", None) or {}
+    return [
+        f"needs GLM-5.3-Flash's {key} = {want!r}, got {getattr(text, key, None)!r}"
+        for key, want in HF_CONFIG.items()
+        if getattr(text, key, None) != want
+    ] + [
+        f"needs GLM-5.3-Flash's linear_attn_config {key} = {want!r}"
+        for key, want in LINEAR_ATTN_CONFIG.items()
+        if linear.get(key) != want
+    ]
+
+
+def state_dtypes():
+    """The KDA state pool's dtypes. GLM-5.3-Flash's cache params name no dtype, so
+    SGLang allocates the pool with ``mamba2_state_dtype(None)``: ``--mamba-ssm-dtype``,
+    never a ``mamba_ssm_dtype`` in the checkpoint's config."""
+    from sglang.srt.configs.mamba_utils import mamba2_state_dtype
+
+    return mamba2_state_dtype(None)
+
+
+def state_reasons(dtypes) -> list[str]:
+    """Whether SGLang's KDA state dtypes (``mamba2_state_dtype``) are ones the launches
+    take: the recurrent state f32 or bf16, the conv state bf16."""
+    import torch
+
+    if dtypes.temporal in (torch.float32, torch.bfloat16) and (
+        dtypes.conv == torch.bfloat16
+    ):
+        return []
+    return [
+        f"needs the KDA state in f32 or bf16 and its conv state in bf16, got "
+        f"{dtypes.temporal} and {dtypes.conv}"
+    ]
