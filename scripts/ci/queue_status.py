@@ -2,7 +2,7 @@
 
     python scripts/ci/queue_status.py [--run RUN_ID] [--models "a, b"] [--dry-run]
 
-The PR test's GPU jobs share the two runners labelled ``sgl-amd-mono-mi355x`` with
+The PR test's GPU jobs share the four runners labelled ``sgl-amd-mono-mi355x`` with
 the nightly, and a run's status otherwise reads "Running: <models>" from the moment
 it is planned to the moment its last job ends, which can be most of a day: it looks
 hung while it waits. This rewrites the pending description of every PR test still

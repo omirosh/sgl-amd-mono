@@ -1611,8 +1611,8 @@ def test_unified_memory_replayssm_refused_in_wide_config(monkeypatch):
 
 
 def test_mla_build_skips_layers_without_indexer_or_weight(monkeypatch):
-    """Narrow mla_pre stays disabled on indexer-free layers (e.g. Kimi-K3) and
-    indexed layers whose fused/q_b projections lack a plain .weight attribute."""
+    """Narrow mla_pre skips incomplete indexer-free layers and indexed layers
+    whose fused/q_b projections lack a plain .weight attribute."""
     import torch
     from sglang.srt import runtime_context
 
@@ -1622,12 +1622,17 @@ def test_mla_build_skips_layers_without_indexer_or_weight(monkeypatch):
     attn_no_idx = SimpleNamespace(
         fused_qkv_a_proj_with_mqa=SimpleNamespace(weight=torch.zeros(1)),
         indexer=None,
+        use_dsa=False,
     )
     attn_missing_idx = SimpleNamespace(
         fused_qkv_a_proj_with_mqa=SimpleNamespace(weight=torch.zeros(1)),
+        use_dsa=False,
     )
-    assert k3._mla_build(SimpleNamespace(self_attn=attn_no_idx), 8) is None
-    assert k3._mla_build(SimpleNamespace(self_attn=attn_missing_idx), 8) is None
+    assert k3._mla_build(SimpleNamespace(layer_idx=1, self_attn=attn_no_idx), 8) is None
+    assert (
+        k3._mla_build(SimpleNamespace(layer_idx=2, self_attn=attn_missing_idx), 8)
+        is None
+    )
 
     # Indexed MLA layer with qweight-only fused_qkv_a_proj_with_mqa or missing q_b_proj
     # falls back cleanly instead of raising AttributeError.
