@@ -24,12 +24,15 @@ from .layout import DSA_TAB, ROW_WORDS, STEP_TAB
 
 class FlashFfnWeights(msgspec.Struct, frozen=True):
     """One layer's MoE-side tensors as the kernel reads them; ``*_sh_*`` is the
-    shared expert, a slice of the routed tensors or a packed copy."""
+    shared expert, a slice of the routed tensors, the unfused tensors or a packed
+    copy."""
 
     w_r: torch.Tensor  # router [288, HIDDEN] bf16, packed in 16 x 64 MFMA tiles
     bias: torch.Tensor  # [288] f32
-    w_ug: torch.Tensor  # routed gate | up, MXFP4 bytes in AITER's (16, 16) shuffle
-    s_ug: torch.Tensor  # their E8M0 scales, AITER's e8m0_shuffle
+    # routed gate | up in AITER's (16, 16) shuffle: MXFP4 bytes, or FP8 E4M3 (``fp8``)
+    w_ug: torch.Tensor
+    # their scales: E8M0 in AITER's e8m0_shuffle, or f32 128 x 128 blocks
+    s_ug: torch.Tensor
     w_dn: torch.Tensor
     s_dn: torch.Tensor
     w_sh_ug: torch.Tensor
@@ -40,6 +43,7 @@ class FlashFfnWeights(msgspec.Struct, frozen=True):
     hc_scale: torch.Tensor  # [3] f32
     hc_base: torch.Tensor  # [24] f32
     g_norm: torch.Tensor  # [HIDDEN] bf16: post_attention_layernorm
+    fp8: bool = False
 
 
 class FlashDenseWeights(msgspec.Struct, frozen=True):
@@ -134,10 +138,10 @@ class FlashDsaWeights(msgspec.Struct, frozen=True):
 
 
 class FlashDsaCaches(msgspec.Struct, frozen=True):
-    """One sparse-attention layer's SGLang caches: the bf16 MLA latent cache
-    [slots, row] (``row`` >= 512 elements), the uint8 index cache [index pages,
-    64 pools x 132 B] (the pools' FP8 values in 16-pool x 16-byte tiles, then their
-    f32 scales), and the bf16 kpool k and gate rings [request slots, 4, 128]."""
+    """One sparse-attention layer's SGLang caches: the MLA latent cache [slots, row]
+    (``row`` >= 512 elements; bf16 or raw per-tensor E4M3), the uint8 index cache
+    [index pages, 64 pools x 132 B] (the pools' FP8 values in 16-pool x 16-byte tiles,
+    then their f32 scales), and the bf16 kpool k and gate rings [request slots, 4, 128]."""
 
     kv_cache: torch.Tensor
     idx_cache: torch.Tensor
@@ -283,6 +287,8 @@ class FlashLayerOp:
             raise ValueError(
                 f"dense weights (shuffled {weights.shuffled}) on another runtime"
             )
+        if isinstance(weights, FlashFfnWeights) and weights.fp8 != key.expert_fp8:
+            raise ValueError(f"experts (fp8 {weights.fp8}) on another runtime")
         if (embedding is None) == key.tokens:
             raise ValueError(
                 "a launch from the tokens needs the embedding, and only it"

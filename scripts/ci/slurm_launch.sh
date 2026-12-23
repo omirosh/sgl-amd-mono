@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Run one model's checks as a whole-node Slurm job on one of the CI's two nodes.
+# Run one model's checks as a whole-node Slurm job on one of the CI's nodes.
 #
 # The GitHub runner lives on a cluster host that can submit Slurm jobs (a login node
 # or a runner VM) and does no GPU work. This
-# script submits slurm_job.sh to whichever of the two nodes is free, streams the
+# script submits slurm_job.sh to whichever of the CI's nodes is free, streams the
 # job's log into the step output, unpacks the job's out/ into $CI_RESULTS, and
 # exits non-zero only when the job itself failed to run (the test outcome is in
 # result.json, which report.py judges). The job fetches the commits under test
@@ -50,10 +50,11 @@ if [[ ! "$TIME_LIMIT" =~ ^([0-9]+-)?[0-9]+:[0-9]{2}:[0-9]{2}$ ]]; then
     exit 2
 fi
 
-# The CI's two nodes are crsuse2-m2m-v3-060 and v3-123. The partition is shared
-# with SGLang's and Miles' CI, so keep the scheduler off its other nodes; with
-# --exclusive each job takes a whole node, whichever of the two is free.
-SLURM_EXCLUDE=crsuse2-m2m-v3-010,crsuse2-m2m-v3-022,crsuse2-m2m-v3-025,crsuse2-m2m-v3-090
+# The CI's nodes are crsuse2-m2m-v3-060 and v3-123, kept for it, and v3-010 and
+# v3-022, shared with SGLang's scheduled MI35x jobs (a few short jobs a day). The
+# partition is also Miles' CI's, so keep the scheduler off its nodes; with
+# --exclusive each job takes a whole node, whichever of the four is free.
+SLURM_EXCLUDE=crsuse2-m2m-v3-025,crsuse2-m2m-v3-090
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The workflow's cleanup step cancels by this name.

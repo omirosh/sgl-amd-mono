@@ -448,6 +448,7 @@ MODELS = {
             "test/kernels/test_kimi_k31_k1_ring.py",
             "test/kernels/test_kimi_k3_k1.py",
             "test/kernels/test_kimi_k3_kernels.py",
+            "test/kernels/test_kimi_k3_mla_pre.py",
             "test/kernels/test_kimi_k3_wide_fp8.py",
         ],
         "e2e_tests": ["test/e2e/test_kimi_k31_server.py"],

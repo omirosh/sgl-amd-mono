@@ -456,8 +456,8 @@ def _after_each_launch(runner, check):
     def kernel(key):
         launch = build(key)
 
-        def run(*args, stream):
-            launch(*args, stream=stream)
+        def run(*args):
+            launch(*args)
             torch.cuda.synchronize()
             try:
                 check(key, int(runner.epoch[0]) * LY.LAUNCH_SLOTS + args[5] + 1)
@@ -776,3 +776,39 @@ def test_draft_index_share(draft, requests):
     assert all(x.isfinite().all() for x in eager)
     assert all(_same(x, y) for x, y in zip(eager, replay))
     pools.restore(draft.snap)
+
+
+@pytest.mark.parametrize(
+    "target,draft",
+    [(False, False), (True, True)],
+    indirect=True,
+    ids=["mxfp4", "block-fp8"],
+    scope="module",
+)
+def test_warm_launches_skip_the_jit(target, draft, monkeypatch):
+    """Warm verify and draft launches run AITER's compiled call, not FlyDSL's JIT
+    dispatch, on the new step's inputs."""
+    from flydsl.compiler.jit_function import JitFunction
+
+    def step(m, b, hs):
+        m.pools.install()
+        m.pools.restore(m.snap)
+        return [t.clone() for t in m.runner.launch(b, hs)]
+
+    v1, v2 = step_batch(1, seed=1), step_batch(1, seed=2)
+    d1, d2 = step_batch(1, rows=1, seed=3), step_batch(1, rows=1, seed=4)
+    hs1 = torch.randn(1, HC_DIM, generator=gen(1), device=DEV).bfloat16()
+    hs2 = torch.randn(1, HC_DIM, generator=gen(2), device=DEV).bfloat16()
+    warm = step(target, v1, v1.mrope_positions), step(draft, d1, hs1)
+
+    def no_jit(*args, **kwargs):
+        raise AssertionError("a warm launch re-entered FlyDSL's JIT dispatch")
+
+    monkeypatch.setattr(JitFunction, "_compile_or_execute", no_jit)
+    verify = step(target, v2, v2.mrope_positions)
+    _check_prelude(target, v2)
+    drafted = step(draft, d2, hs2)
+    for first, second in zip(warm, (verify, drafted)):
+        assert not all(_same(a, b) for a, b in zip(first, second)), "stale outputs"
+    assert not any(err := _error_words(target.runner)), err
+    assert not any(err := _error_words(draft.runner)), err

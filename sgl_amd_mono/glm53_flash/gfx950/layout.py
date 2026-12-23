@@ -70,6 +70,14 @@ QB_TILE = 32
 UK_TILE = 128
 UV_TILE = 64
 POOLS_PER_TASK = 256
+
+
+def fp8_kv_upper_pair_lane(lane):
+    """Lane holding the high fp8 pair when packing four consecutive E4M3 values
+    into one i32 (same as glm53's atom FP8 MLA store)."""
+    return (lane & -4) + 2
+
+
 # a row attends to its 2048 selected pool tokens plus the tail past its last complete
 # pool (up to KPOOL - 1 tokens), as SGLang's top-k appends it; a row of at most
 # MAX_KEYS tokens attends to every token
@@ -174,6 +182,23 @@ def grouped_units_max(samples: int) -> int:
     """A bound on the grouped MoE's units (an expert's picks, 16 a unit)."""
     routed = samples * TOP_K
     return min(N_EXPERTS, routed) + routed // UNIT_ROWS + (samples + 15) // 16
+
+
+def grouped_split(cta, n_ug, n_dn, ctas: int):
+    """``(ug lo, ug hi, down lo, down hi)``: CTA ``cta``'s grouped MoE up/gate and down
+    tasks (equal bytes). The two stages' tasks, interleaved evenly, are cut into
+    ``ctas`` equal ranges, so a CTA's two ranges add up to an equal share and each
+    stage's ranges partition its tasks in CTA order. Plain ints, or the kernel's
+    run-time ones."""
+    n_all = n_ug + n_dn
+
+    def at(b):
+        t = b * n_all // ctas
+        u = t * n_ug // n_all
+        return u, t - u
+
+    (ug_lo, dn_lo), (ug_hi, dn_hi) = at(cta), at(cta + 1)
+    return ug_lo, ug_hi, dn_lo, dn_hi
 
 
 def sample_wave_batches(samples: int) -> int:
