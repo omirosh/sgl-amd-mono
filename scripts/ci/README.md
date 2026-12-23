@@ -224,7 +224,7 @@ A real report (from before `test (common)` ran `unit-tests` too):
 | ⏭️ not run | `kernel-tests`, `kernel-speed`, `server-accuracy`, `server-speed` | `server-tests` failed | – |
 ```
 
-The PR test's GPU jobs share the two runners with the nightly and with each
+The PR test's GPU jobs share the four runners with the nightly and with each
 other, so a run can wait hours for one. While it waits or runs, its pending
 status says where it stands: `Waiting for a GPU runner: ~N jobs ahead. Will run
 ...`, then `3/14 done; running <model>; 9 waiting, ~N jobs ahead`. The plan job
@@ -403,18 +403,20 @@ and the reviewer verifies them. OCRBench and LiveCodeBench are not in the CI yet
 
 ## Infrastructure
 
-- Nodes: two MI355X nodes of a Slurm cluster, kept for this CI. Other CI shares
-  their partition, so `slurm_launch.sh` keeps its jobs off the other nodes. That
+- Nodes: four MI355X nodes of a Slurm cluster: two kept for this CI and two
+  shared with SGLang's scheduled MI35x jobs, which use them a few hours a day (a
+  job of either CI waits in Slurm while the other holds the node). Other CI
+  shares the partition, so `slurm_launch.sh` keeps its jobs off the other nodes. That
   `SLURM_EXCLUDE` list is the only place that decides which nodes the CI uses
   (it is in this repo, so every change to it is reviewed here); nothing else
   names a node. A node added to the partition later is not excluded until it is
-  added to that list; a node feature or reservation for the CI's two nodes would
+  added to that list; a node feature or reservation for the CI's nodes would
   remove that step.
-- Runners: two, label `sgl-amd-mono-mi355x` (`runner.sh`), on a cluster host
+- Runners: four, label `sgl-amd-mono-mi355x` (`runner.sh`), on a cluster host
   that can submit jobs to the partition (a login node or a runner VM; today
   `crs-m2m-cpu-spur-arc-016`, account `z1_sglangci`). A runner takes one job at a
-  time and each job takes a whole node, whichever of the two is free, so the two
-  nodes run two models at once and never two jobs on one node. The runner's
+  time and each job takes a whole node, whichever is free, so the nodes run up
+  to four models at once and never two jobs on one node. The runner's
   `.env` holds no node setting.
 - Job-start hook: the repository is public, so a PR could add a workflow of its
   own that names the runners' label. `job_started_hook.sh`, which `runner.sh`

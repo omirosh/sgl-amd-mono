@@ -19,7 +19,10 @@ launch on the same values, its written state and verify scratch rounded to bf16;
 sparse-attention
 launches and key selection hold for rows past 65536 pools of a 1M-token context, up
 to 650000 tokens; the tail's logits match a torch tail and an f32 tail, back-to-back
-tails included."""
+tails included. On the E4M3 MLA cache a sparse-attention launch writes the bf16-cache
+launch's rows narrowed to E4M3 and, where a row's own latent is exact in both, equals
+it bitwise. On block-FP8 experts the MoE is within a bound of an f32 MoE that
+quantizes its activations as the launch does, and the launch and verify checks hold."""
 
 import subprocess
 import sys
@@ -184,6 +187,46 @@ class TestMonoGlm53FlashKernels(CustomTestCase):
 
     def test_the_tail_matches_a_torch_tail(self):
         self._check("--kind", "head", "--check-head", widths=(2, 4, 8))
+
+    def test_block_fp8_experts(self):
+        # the zai-org checkpoint's experts: the MoE at the widths of either MoE order,
+        # each attention kind with a pad row, and MTP 3 and 5 verify launches
+        fp8 = "--fp8-experts"
+        self._check("--kind", "ffn", fp8, "--check-moe", widths=(2, 4, 8, 16))
+        for kind in ("kda", "dsa"):
+            extra = (fp8, "--fp8-kv") if kind == "dsa" else (fp8,)
+            self._check(
+                "--kind", kind, "--rows", "4", "--pad-rows", "1", "--writes", *extra
+            )
+        for kind, rows, verify in (("kda", 4, 4), ("kda", 16, 4), ("dsa", 8, 6)):
+            args = ["--kind", kind, "--rows", str(rows), "--verify", str(verify), fp8]
+            if kind == "dsa":
+                args.append("--fp8-kv")
+            for tp in (2, 4, 8):
+                if tp > 2 or rows <= 4:
+                    self._run(tp, *args)
+
+    def test_fp8_kv_cache(self):
+        # HIP raw E4M3 MLA cache (same layout TileLang / AITER DSA use): writes,
+        # the bf16-cache launch's values, MTP verify, and long-context loads
+        kv = "--fp8-kv"
+        self._check("--kind", "dsa", "--rows", "4", "--pad-rows", "1", "--writes", kv)
+        self._check(
+            "--kind", "dsa", "--pad-rows", "1", "--check-kv-fp8", widths=(4, 16)
+        )
+        for rows, verify in ((4, 4), (8, 6)):
+            for tp in (2, 4, 8):
+                if tp > 2 or rows <= 4:
+                    self._run(
+                        tp,
+                        "--kind",
+                        "dsa",
+                        "--rows",
+                        str(rows),
+                        "--verify",
+                        str(verify),
+                        kv,
+                    )
 
 
 if __name__ == "__main__":

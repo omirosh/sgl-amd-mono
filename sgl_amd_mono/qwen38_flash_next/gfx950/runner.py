@@ -25,6 +25,7 @@ are the guard block (``common/guard.py``).
 from __future__ import annotations
 
 import os
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -151,14 +152,18 @@ class _Base:
         self.epoch[guard.GUARD_DEADLINE + 1] = ticks >> 32
 
     def kernel(self, key: MonoBuild):
-        """The launcher of ``key``, built once (FlyDSL compiles it at its first call
-        and keeps it in its disk cache)."""
+        """The launch of ``key``, built once and dispatched through AITER's compiled
+        call (FlyDSL compiles it at its first call and keeps it in its disk cache)."""
         launch = self._kernels.get(key)
         if launch is None:
             no_capture(f"building {key}")
+            from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
+
             from .kernel import build_qwen38_flash_next_kernel
 
-            launch = self._kernels[key] = build_qwen38_flash_next_kernel(key)
+            launch = self._kernels[key] = partial(
+                _run_compiled, build_qwen38_flash_next_kernel(key)
+            )
         return launch
 
     def _cached(self, key):
@@ -569,7 +574,7 @@ class VerifyRunner(_Base):
                 self.scratch.data_ptr(),
                 self.epoch.data_ptr(),
                 i,
-                stream=stream,
+                stream,
             )
             h = out
         self.epoch[:1].add_(1)
@@ -736,7 +741,7 @@ class DraftRunner(_Base):
             self.scratch.data_ptr(),
             self.epoch.data_ptr(),
             0,
-            stream=torch.cuda.current_stream(),
+            torch.cuda.current_stream(),
         )
         self.epoch[:1].add_(1)
         return self.x_buf[:S], hc[:S]
