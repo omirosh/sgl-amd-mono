@@ -1131,6 +1131,20 @@ def test_the_check_rejects_an_output_it_does_not_list():
         check._bounds("layer 1", {"dense.mlp_out.rel": 0.0})
 
 
+def test_only_the_long_rows_have_the_wider_bound_on_the_o_proj_output():
+    ref = torch.ones(3, 8)
+    off = torch.tensor([[1.0], [1.16], [1.16]])
+    got = check.attn_values(ref * off, ref, torch.tensor([30, 2405, 102005]))
+    assert got == pytest.approx(
+        {"dense.attn.rel": 0.16 / 2**0.5, "dense.attn_long.rel": 0.16}
+    )
+    got = check.attn_values(ref[:1] * 1.16, ref[:1], torch.tensor([2405]))
+    bounds = glm53.NUMERICS.bounds
+    assert got["dense.attn.rel"] > bounds["dense.attn.rel"] == 0.15
+    # 0.152 at 102K keys is a healthy job's; x1.2 on the o_proj scales gives 0.197 up
+    assert 0.152 < bounds["dense.attn_long.rel"] < 0.197
+
+
 def test_the_dense_check_reads_the_launch_s_o_proj_partials():
     # the o_proj partials of every rank, (packed bf16 pair, tag) pairs in the slot of
     # the launch's parity; the other slot holds another launch's

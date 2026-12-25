@@ -32,6 +32,7 @@ formats use BF16 KV, the FP8 PLE table and AITER shared-expert fusion.
 | `gfx950/weights.py` | the layer views of SGLang's params and what the kernel assumes of them |
 | `gfx950/packing.py` | the bf16 tile packing and the pointer-table rows |
 | `gfx950/runner.py` | the buffers, pointer tables and launch sequence (`VerifyRunner`, `DraftRunner`) |
+| `gfx950/draft_head.py` | the MTP draft's FP8 lm_head copy and its GEMV (Triton) |
 
 ## 2. The target verify step
 
@@ -61,7 +62,12 @@ weight serves the whole batch.
 
 **Attention-side HC mixer** (`stage_mix`, bf16 MFMA): RMS norm of the 4 branches, the low-rank (320) down projection
 with SiLU, the up projection and sigmoid gates, the gated mean of the branches -> block input `x[t]` (2560), plus the
-combine-gate partials.
+combine-gate partials. The down GEMV is split over 10 K slices of 1024; with 4, 8 or 16 rows (`MIX_BRANCH`, also in
+the MTP draft) over 4 slices, one per branch, so a down CTA reduces its own rows' rstd and applies it to the GEMV
+output instead of waiting for the residual stream's sum-of-squares partials (no stage publishes them at these widths).
+That rounds the normalized input as `bf16(h * (1 + w))` before the GEMV, so these widths are not bitwise the 10-slice
+split. Their down tasks are shifted to end where the previous 160-CTA stage starts (MoE combine, out_proj), so the up
+tasks run on its CTAs: mix-a, mix-m and the final mixer.
 
 **GDN layer** (linear attention):
 
@@ -95,6 +101,15 @@ combine-gate partials.
    request at earlier positions are read from the stage-2 output.
 6. `stage_qsa_merge`: combine the chunk partials, sigmoid output gate.
 7. `stage_out_proj`: per-row FP8 quantization, W8A8 `o_proj`, HC combine.
+
+For MXFP4 with 1 or 2 requests (`layout.qsa_hoist`, 1-8 rows) the index chain goes first: qsa_proj's round 0 holds the KV and
+index tiles, the chain (scores, select, merge-select) runs on the CTAs `[sbase, 256)` right after it, and the q / gate
+tiles of the later rounds run on the CTAs `[0, sbase)` after the chain. The index prep runs inside the scores there:
+every scores CTA normalizes and ropes the index q rows and compresses the groups completing in the batch itself, and
+the ring / RoPE-position / compressed-key stores move to `stage_qsa_prep(..., "writes")` after the attention, once
+every read of them is done. Every wait still targets an earlier stage of the layer's one stage order, so no wait
+can deadlock; every value is computed by the same code with the same reduction trees, only on other CTAs and in
+another order, so the outputs are bitwise those of the plain order.
 
 **MoE block:**
 
@@ -207,7 +222,18 @@ One launch per draft step, same grid and mechanisms:
 1. Input fusion (`stage_mtp_fusion`): `fc_embedding(norm(embed(token)))` broadcast to the 4 branches plus
    `fc_hidden(norm(target residual streams))` per branch.
 2. The draft's QSA layer and its MoE (same stages as above).
-3. The draft's HC mixer; SGLang's logits processor samples the next draft token.
+3. The draft's HC mixer; SGLang's logits processor samples the next draft token, from an FP8 copy of the lm_head
+   for the MXFP4 checkpoint
+   (`gfx950/draft_head.py`, W8A16, a scale a vocab row, +0.64 GB): the draft's logits pick its proposals and the
+   target verifies them with the bf16 lm_head, so the copy acts through the proposals, mainly the acceptance (the
+   verify's execution shapes follow what is accepted, so output tokens are not guaranteed identical to the bf16
+   draft's). `SGLANG_AMD_MONO_QWEN38_DRAFT_HEAD_FP8`
+   set to anything but `1` keeps the bf16 lm_head. The copy is made when SGLang hands the draft the target's lm_head,
+   after the KV pools are sized; it fits because SGLang first frees the draft's own bf16 lm_head (1.27 GB), and if it
+   still does not fit the draft keeps the bf16 lm_head (logged). Like the draft's other packed weights, the copy does
+   not follow a later update of the lm_head weight (a stale copy only lowers the acceptance). SGLang shares the
+   lm_head only before the draft's graphs are captured, which read the copy by address; a share after a capture
+   raises.
 
 Extend runs R x 4 rows, each decode step R x 1. Monokernel API 1 routes a draft model by the target's verify key,
 which the draft never runs, so `draft.py` installs a wrapper in front of the draft model's forward at build. It
@@ -232,7 +258,8 @@ a warmup builds are the ones its graph capture finds.
 - **Runner** (`gfx950/runner.py`): builds per-step pointer tables (one row per layer: weights, pools, verify
   scratch; one global row: positions, KV locations, `seq_lens`, `req_to_token`, RoPE table, mamba slot map, ...),
   cached by the addresses they hold so graph replays reuse them. `VerifyRunner.launch` issues the 13 launches with
-  the residual streams (and their sum-of-squares partials) ping-ponging between two buffers, then advances the epoch.
+  the residual streams (and, outside `MIX_BRANCH`, their sum-of-squares partials) ping-ponging between two buffers,
+  then advances the epoch.
 - **Build keys** (`gfx950/config.MonoBuild`): the weight format, cache strides (`req_to_token`, the verify scratch, the MRoPE
   position stride), the mamba slot map's width and the SSM state dtype (f32, or bf16 with
   `SGLANG_MAMBA_SSM_DTYPE=bfloat16`) are compile-time constants. The pools do not exist at build, so each batch
@@ -252,8 +279,9 @@ a warmup builds are the ones its graph capture finds.
   shuffles and that the layout constants match SGLang's AITER MoE weight sizes.
 - **Kernel test** (`test/kernels/test_qwen38_flash_next_launches.py`, one gfx950 GPU, no checkpoint: 12 layers and an
   MTP head of random weights in SGLang's post-load layouts): every launch kind (prelude, PLE, middle, final mixer, MTP
-  draft extend and decode) at 1–8 requests for MXFP4 (1 and 8 in quick CI) and 1–2 for FP8, with a padded verify
-  case per format and MRoPE verify positions, each on an 8-slot and on SGLang's 4-slot index-key ring. Each step leaves
+  draft extend and decode) at 1–8 requests for MXFP4 (1, 2, 4 and 8 in quick CI; 1 and 2 also deep in a long context,
+  where the hoisted index chain's scores spill past its CTAs) and 1–2 for FP8, with a padded verify case per format
+  and MRoPE verify positions, each on an 8-slot and on SGLang's 4-slot index-key ring. Each step leaves
   the error words zero, writes only its own pool rows, also from a CUDA graph, which replays an unpadded step bitwise
   and a padded one's layer 0-3 states but KV slot 0 (see Limitations); the prelude's n-gram embedding and context are
   bitwise a torch reference's. Every MoE block is checked against an f32 router and a reference MoE (torch for
@@ -261,6 +289,8 @@ a warmup builds are the ones its graph capture finds.
   its group's first position), and every RoPE row it writes holds its token's position. FP8 also checks the BF16 input
   projections, MoE gate/up activations, and that draft index sharing writes SGLang's logical indices and replays the
   extend–decode pair. The GDN and QSA layers are covered by check mode.
+  `test/kernels/test_qwen38_flash_next_draft_head.py` checks the draft head's GEMV against a torch reference,
+  its copy of the shared lm_head, and the bf16 fallback.
 - **Check mode** (`SGLANG_AMD_MONO_CHECK=1`): at build, the weights the launches read of layers 0, 1 and 3 (and
   experts 0, 255, 511 and, for Quark, the shared expert) are compared exactly against the checkpoint's safetensors. Then
   every eager routed verify step first runs SGLang's forward on the same inputs (restoring the committed GDN and PLE

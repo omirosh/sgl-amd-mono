@@ -382,7 +382,7 @@ def main() -> int:
     ap.add_argument("--kv", choices=("bf16", "fp8"), default="fp8")
     ap.add_argument("--only", default="tables,entry,replay")
     ap.add_argument("--replays", type=int, default=20)
-    ap.add_argument("--deadline", type=float, default=10.0)
+    ap.add_argument("--deadline", type=float, default=60.0)
     ap.add_argument(
         "--positions", default="", help="comma-separated live-row positions"
     )

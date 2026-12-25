@@ -241,8 +241,8 @@ then `server-accuracy` (GSM8K with the monokernels on and off) when the model's 
 code changed, and `server-speed` against the base branch when the model's or the
 shared code changed. It stops at the first
 check that fails. It fails on a failing test, a server that logs no routing, a significant
-GSM8K loss with the monokernels on, or a median TPOT more than 5% worse than
-the base branch at a covered concurrency.
+GSM8K loss with the monokernels on, or a median ITL more than 3% or a median TPOT
+more than 5% worse than the base branch at a covered concurrency.
 
 ### What a change must add
 

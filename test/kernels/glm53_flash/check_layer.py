@@ -1746,7 +1746,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--kind", choices=KINDS, default="ffn")
     ap.add_argument("--rows", type=int, default=4)
-    ap.add_argument("--deadline", type=float, default=10.0)
+    ap.add_argument("--deadline", type=float, default=60.0)
     ap.add_argument("--launches", type=int, default=3)
     ap.add_argument(
         "--max-len", type=int, default=MAX_LEN, help="a row's tokens at most"

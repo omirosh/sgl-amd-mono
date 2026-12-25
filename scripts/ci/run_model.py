@@ -61,6 +61,7 @@ from models import (  # noqa: E402
     ISL,
     MODELS,
     OSL,
+    PR_COMMON_KERNEL_SELECT,
     PROMPTS_PER_SLOT,
     RANGE_RATIO,
     eval_args,
@@ -388,9 +389,11 @@ class Run:
         timeout,
         first_failure=False,
         src=None,
+        select="",
     ):
-        """Run ``files`` of the PR's checkout (or of ``src``), stopping at the first
-        failure if ``first_failure`` (pytest -x), and record the counts, which tests
+        """Run ``files`` of the PR's checkout (or of ``src``), or the tests in them that
+        ``select`` picks (pytest -k), stopping at the first failure if
+        ``first_failure`` (pytest -x), and record the counts, which tests
         ran and which failed, as ``result["tests"][name]``. ``name`` is the
         check's, and the log's."""
         src = str(src or self.args.pr)
@@ -399,8 +402,9 @@ class Run:
             return
         xml = self.logs / f"{name}.xml"
         x = "-x " if first_failure else ""
+        k = f"-k {shlex.quote(select)} " if select else ""
         rc = self.sh(
-            f"python3 -m pytest -v -rA --continue-on-collection-errors --junitxml={xml} {x}"
+            f"python3 -m pytest -v -rA --continue-on-collection-errors --junitxml={xml} {x}{k}"
             + " ".join(files),
             name,
             cwd=src,
@@ -591,6 +595,7 @@ class Run:
                         # the metrics the report judges; the others swing too
                         # much with the monokernels
                         "median_tpot_ms",
+                        "median_itl_ms",
                         "output_throughput",
                         "completed",
                     )
@@ -953,10 +958,12 @@ class Run:
         return tests_result(self.result, "server-tests")
 
     def kernel_tests(self, why):
-        """The model's kernel tests; in `common`, the common ones."""
+        """The model's kernel tests; in `common`, the common ones (a PR leaves the TP4
+        fault sweep to the nightly)."""
         self.install(self.args.pr)
         if self.key == "common":
-            self.pytest("kernel-tests", COMMON_KERNEL_TESTS, 3600)
+            select = PR_COMMON_KERNEL_SELECT if self.args.mode == "pr" else ""
+            self.pytest("kernel-tests", COMMON_KERNEL_TESTS, 3600, select=select)
         elif not self.m.get("kernel_tests"):
             return SKIP, "no kernel tests for this model"
         else:

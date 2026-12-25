@@ -5,8 +5,9 @@ with the PLE, [4-7], [8-11] with the final mixer) and the MTP head, on pools of
 SGLang's shapes with random state, with an 8-slot and SGLang's 4-slot index-key
 ring (``RINGS``). Verify steps (prelude, PLE, middle, final-mixer
 launches, MRoPE positions) and both draft modes cover 1–8 MXFP4
-requests (1 and 8 in quick CI) and 1–2 FP8 requests, with a padded verify
-case per format. Every step leaves the error words zero and its outputs
+requests (1, 2, 4 and 8 in quick CI; 1 and 2 also deep in long contexts) and 1–2
+FP8 requests, with a padded verify case per format. Every step leaves the
+error words zero and its outputs
 finite, writes only its own pool rows (a pad request: KV slot 0, request slot 0's
 ring, its scratch rows), also from a CUDA graph, which replays an unpadded step
 bitwise and a padded one's layers 0-3 states but KV slot 0 (see the README's
@@ -68,7 +69,7 @@ BASES = [64 + sum((c + L + 127) // 64 * 64 for c in CONTEXTS[:r]) for r in range
 
 def _requests(max_reqs):
     if os.environ.get("MONO_CI_QUICK_KERNELS"):
-        return (1, max_reqs)
+        return (1, 2, 4, max_reqs) if max_reqs == MAX_R else (1, max_reqs)
     return range(1, max_reqs + 1)
 
 
@@ -78,10 +79,15 @@ def _cases(verify):
         (True, "block-fp8", FP8_MAX_R),
     ):
         for r in _requests(cap):
-            args = (block_fp8, r, 0) if verify else (block_fp8, r)
+            args = (block_fp8, r, 0, 0) if verify else (block_fp8, r, 0)
             yield pytest.param(*args, id=f"{name}-R={r}")
         if verify:
-            yield pytest.param(block_fp8, cap - 1, 1, id=f"{name}-R={cap - 1}+1 pad")
+            yield pytest.param(block_fp8, cap - 1, 1, 0, id=f"{name}-R={cap - 1}+1 pad")
+    # Long contexts spill the scores onto additional CTAs. A draft at 1203
+    # also exercises the one-row launch completing an index-key group.
+    for r, first in ((1, 6), (2, 3)) if verify else ((1, 1), (1, 6), (2, 3)):
+        args = (False, r, 0, first) if verify else (False, r, first)
+        yield pytest.param(*args, id=f"mxfp4-R={r}-ctx={CONTEXTS[first]}")
 
 
 def gen(seed: int) -> torch.Generator:
@@ -333,20 +339,24 @@ class Pools:
         return out
 
 
-def step_batch(R: int, rows: int = L, seed: int = 1, pads: int = 0) -> SimpleNamespace:
-    """SGLang's forward batch fields of a step of the first R requests, ``rows`` rows
-    each at their next positions, and ``pads`` pad requests as SGLang pads a graph's
-    batch (request slot 0, KV slot 0, position 0, a sequence of 1)."""
-    ctx, pad = CONTEXTS[:R], [0] * pads * rows
+def step_batch(
+    R: int, rows: int = L, seed: int = 1, pads: int = 0, first: int = 0
+) -> SimpleNamespace:
+    """SGLang's forward batch fields of a step of the R requests from request ``first``
+    on, ``rows`` rows each at their next positions, and ``pads`` pad requests as SGLang
+    pads a graph's batch (request slot 0, KV slot 0, position 0, a sequence of 1)."""
+    own = range(first, first + R)
+    ctx, pad = [CONTEXTS[r] for r in own], [0] * pads * rows
     ids = torch.randint(0, 248000, ((R + pads) * rows,), generator=gen(seed), device=DEV)  # fmt: skip
     ids[1:2] = EOS  # an n-gram across an EOS
     pos = [c + j for c in ctx for j in range(rows)]
-    locs = [b + c + j for b, c in zip(BASES, ctx) for j in range(rows)]
-    reqs = [2 * r + 3 for r in range(R)] + [0] * pads
+    locs = [BASES[r] + CONTEXTS[r] + j for r in own for j in range(rows)]
+    reqs = [2 * r + 3 for r in own] + [0] * pads
     pos = torch.tensor(pos + pad, device=DEV)
     # the MRoPE positions [3, S]: a view of SGLang's [3, max tokens] graph buffer
     mrope = torch.zeros(3, MAX_R * L, dtype=torch.int64, device=DEV)[:, : pos.numel()]
     return SimpleNamespace(
+        first=first,
         batch_size=R + pads,
         input_ids=ids,
         positions=pos,
@@ -504,17 +514,18 @@ def _check_qsa(m, b, pads: int) -> None:
     Every RoPE row the step wrote holds its token's position."""
     pools, R = m.pools, b.batch_size - pads
     rows, ring, cs = b.input_ids.numel() // b.batch_size, pools.ring, cos_sin().float()
+    own = range(b.first, b.first + R)
     rp = pools.qsa_rope_position_buffer
-    for r, c in enumerate(CONTEXTS[:R]):
-        q = pools.reqs[r]
+    for r in own:
+        q, c = pools.reqs[r], CONTEXTS[r]
         for p in range(c, c + rows):
             assert (rp[q * ring + p % ring] == p).all().item(), (
                 f"request {r}: RoPE row of position {p} holds {rp[q * ring + p % ring].tolist()}"
             )
     for i, kv in pools.kv.items():
         w = 1 + m.iknorm[i].float()
-        for r, c in enumerate(CONTEXTS[:R]):
-            q = pools.reqs[r]
+        for r in own:
+            q, c = pools.reqs[r], CONTEXTS[r]
             for ps in range(c - 3 + (3 - c) % 4, c + rows - 3, 4):  # group starts
                 mem = [(m.snap[f"L{i}.ring"] if p < c else kv.ring)[q * ring + p % ring, 0]
                        for p in range(ps, ps + 4)]  # fmt: skip
@@ -683,10 +694,13 @@ def _check_moe(runner, key, tag: int, blocks: list) -> None:
 
 
 @pytest.mark.parametrize(
-    "target,requests,pads", _cases(verify=True), indirect=["target"], scope="module"
+    "target,requests,pads,first",
+    _cases(verify=True),
+    indirect=["target"],
+    scope="module",
 )
-def test_verify_step(target, requests, pads):
-    b = step_batch(requests, seed=requests, pads=pads)
+def test_verify_step(target, requests, pads, first):
+    b = step_batch(requests, seed=requests, pads=pads, first=first)
     plans = target.runner.plans
 
     def check(key, tag):
@@ -701,10 +715,10 @@ def test_verify_step(target, requests, pads):
 
 @pytest.mark.parametrize("rows", [L, 1], ids=["extend", "decode"])
 @pytest.mark.parametrize(
-    "draft,requests", _cases(verify=False), indirect=["draft"], scope="module"
+    "draft,requests,first", _cases(verify=False), indirect=["draft"], scope="module"
 )
-def test_draft_step(draft, requests, rows):
-    b = step_batch(requests, rows, seed=10 + requests)
+def test_draft_step(draft, requests, first, rows):
+    b = step_batch(requests, rows, seed=10 + requests, first=first)
     hs = torch.randn(requests * rows, HC_DIM, generator=gen(11), device=DEV).bfloat16()
 
     def check(key, tag):

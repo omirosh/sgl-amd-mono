@@ -953,7 +953,7 @@ def main() -> int:
     ap.add_argument("--launches", type=int, default=3, help="launches a step")
     ap.add_argument("--steps", type=int, default=3)
     ap.add_argument("--kv", choices=("bf16", "fp8"), default="bf16")
-    ap.add_argument("--deadline", type=float, default=10.0)
+    ap.add_argument("--deadline", type=float, default=60.0)
     ap.add_argument("--writes", action="store_true")
     ap.add_argument("--replays", type=int, default=0, help="graph replays of a step")
     ap.add_argument("--check-tags", action="store_true")

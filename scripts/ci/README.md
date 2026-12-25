@@ -21,7 +21,7 @@ log, the report, `result.json` and the log files (`CHECKS` in `models.py`).
 | `server-startup` | the server with the monokernels on: it starts, logs its routing lines and answers 8 requests |
 | `server-tests` | the model's `test/e2e/test_*_server.py` (`e2e_tests`) |
 | `server-accuracy` | sgl-eval (GSM8K; GPQA too with `run-ci-extra`; every benchmark weekly), monokernels on against off |
-| `server-speed` | median TPOT of a fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model (a loss gates at its `gate_concurrency`): a PR against its base, main against monokernels off |
+| `server-speed` | median ITL and TPOT of a fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model (a loss gates at its `gate_concurrency`): a PR against its base, main against monokernels off |
 
 The nightly and weekly run two more, on the sgl-amd-mono commit baked into the
 SGLang image (what a user of that image runs). Each is the check it is named
@@ -41,8 +41,9 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 - `common` runs the same two checks in the PR test, the nightly and the weekly: all
-  of `test/unit` and every test of the three shared kernel test files, in the SGLang
-  image on a GPU node (the nightly and weekly add `image-baked-mono-unit-tests`). Its `unit-tests` is the verdict on the unit tests.
+  of `test/unit` and the three shared kernel test files, in the SGLang image on a GPU
+  node (the nightly and weekly add `image-baked-mono-unit-tests`). A PR leaves out the
+  TP4 fault sweep (`PR_COMMON_KERNEL_SELECT`, about 9 minutes), which the nightly runs. Its `unit-tests` is the verdict on the unit tests.
 - `unit-tests (CPU)` is a fast first look, on every push, with no label. It runs
   the `test/unit` tests that need neither AITER nor a GPU, against the SGLang
   source of the newest ROCm image: on main (2026-12-07) 562 passed, 14 skipped,
@@ -147,6 +148,11 @@ the check (`server-tests.log`, `kernel-tests.xml`, `server-speed-on.log`,
 check's state, detail and seconds.
 
 ### The report
+
+A nightly or weekly report starts with the failures that the last scheduled run did not
+have, then, folded, those it had, with the night they began. A failure is the same one
+while its test fails with an error of the same words; what did not run, or only warns,
+keeps what it had. Each scheduled run hands them on in its `nightly-state` artifact.
 
 Top to bottom: the verdict; one table of every check item (a row a job, then the
 PR's own checks: CODEOWNERS, Doc, New model); **Env**, once and folded; each job's
@@ -282,7 +288,10 @@ warn. A dispatch with
 - a model whose own package code (`sgl_amd_mono/<pkg>/`) changed runs every check;
 - a change to `sgl_amd_mono/common/`, `sgl_amd_mono/__init__.py` or
   `pyproject.toml` runs every model, with `server-speed` and no
-  `server-accuracy` (a model whose own code also changed keeps every check);
+  `server-accuracy` (a model whose own code also changed keeps every check). When
+  all it changes in `sgl_amd_mono/__init__.py` is entries of `SPECS` and
+  `IMPLEMENTATIONS`, such as a new model's, that file runs, with the same checks,
+  only the models that use those entries (`archs` and `packages` in `models.py`);
 - so does each changed model of a PR whose code changes in more than
   `MAX_PACKAGES_MEASURED` (3) model packages (`sgl_amd_mono/<pkg>/`), such as a
   refactor or an API move across packages: `server-accuracy` on every model would
@@ -319,8 +328,8 @@ these sides:
 
 `server-speed` is `sglang.benchmark.serving`: random 8k in / 1k out, range ratio
 0.8, 10 prompts a slot, each timed pass after an untimed pass of the same load and
-a radix-cache flush (`/flush_cache`). The report keeps median TPOT (p50), which
-gates, and output throughput, which warns on a loss over 5% at a covered
+a radix-cache flush (`/flush_cache`). The report keeps median ITL and TPOT (p50), which
+gate, and output throughput, which warns on a loss over 5% at a covered
 concurrency; the other serving metrics swing too much with the monokernels to
 judge on. With the monokernels on, `server-accuracy` sends no more requests at
 once than the launches cover (`gate_concurrency`): a wider step takes SGLang's own
@@ -357,10 +366,12 @@ A PR's two statuses fail when a check fails. `unit-tests (CPU)`, its own status:
 - `server-startup`: the server does not start, a request fails, or it logs no
   routing (every step ran SGLang's own path);
 - `kernel-speed`: a timing script of the PR exits non-zero;
-- `server-speed`: median TPOT is more than 5% worse than the base side at a covered
-  concurrency (`gate_concurrency`; `PERF_LOSS`: a single run of the same code moves
-  ~3.5%), the PR's speed test fails at any concurrency, or it has no result at a
-  covered one; a loss at the model's other concurrencies is a warning, and so is
+- `server-speed`: at a covered concurrency (`gate_concurrency`), median ITL is more than
+  3% worse than the base side (`ITL_LOSS`: runs of the same code differ by up to 1.9%)
+  and TPOT at least half as much worse, or median TPOT more than 5% (`PERF_LOSS`: ~3.5%,
+  as the acceptance length varies; `tpot_loss` where a model's varies more); the PR's
+  speed test fails at any concurrency, or has no result at a covered one. A loss at the
+  model's other concurrencies is a warning, and so is
   a base side without a result. Every run of `server-speed` measures the
   model's whole `concurrency` list, so the report shows a [Perf] PR's gain where
   it is, often outside the gate list;

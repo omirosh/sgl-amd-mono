@@ -27,6 +27,10 @@ SPECS = {
         "DeepseekV4ForCausalLMDSpark",
         "deepseek_v41",
     ): "sgl_amd_mono.deepseek_v41.draft:SPEC",
+    (
+        "DeepseekV4ForCausalLMDSpark",
+        "deepseek_v4",
+    ): "sgl_amd_mono.deepseek_v4.draft:SPEC",
     ("Glm5NextForConditionalGeneration", None): "sgl_amd_mono.glm53_flash.spec:SPEC",
     ("ErgoForCausalLM", None): "sgl_amd_mono.ergo.spec:SPEC",
     ("DSparkDraftModel", "qwen3"): "sgl_amd_mono.ergo.draft:SPEC",
