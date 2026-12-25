@@ -21,6 +21,14 @@ computed as SGLang's decode computes them, on MXFP8 activations. The rest of eac
 layer (about 0.1 GB a rank) is packed from the checkpoint at build, before SGLang
 sizes the KV cache, and logged. A launch holds at most 8 rows: a decode step of up to
 8 requests, or with DSpark one request's verify; a wider step runs SGLang's path.
+
+One server runs another forward for its routed steps: DSpark at 7 tokens a request
+(block size 6) on SGLang's plain TP layers and aiter's MoE, with the shared expert
+fused into the experts (``layer_launch.serves``). One request's verify step there is
+SGLang's own forward with each decoder layer in two span launches that read
+SGLang's weights in place (``layer_launch.py``); nothing is packed for it. Every
+other server -- a plain decode, another verify width, PD disaggregation, ... --
+runs the one-launch layer described above.
 """
 
 from __future__ import annotations
@@ -51,6 +59,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
+from sgl_amd_mono.deepseek_v4 import layer_launch
 from sgl_amd_mono.deepseek_v4.gfx950.config import MAX_TOKENS
 
 # the step rows a launch is built for: a decode step pads to 1, 2, 4 or 8 requests,
@@ -142,13 +151,34 @@ SGLANG_READS = {
     "srt/models/deepseek_v2.py": ("experts",),
 }
 
-# Per launch output against SGLang's layer on the same GPU and inputs
+# Per launch output against SGLang's layer on the same GPU and inputs. Of the span
+# launches (layer_launch.py): on a step whose rows the launch's router and every
+# rank's SGLang router route alike. On a row whose sixth and seventh scores are close
+# SGLang's ranks pick differently from each other and from the launch, and the two
+# outputs then differ by an expert: SGLang's router called again on the same rows
+# does not repeat its picks, the launch's route is the same bits on every rank
+# (the README's Numerics has what was measured on a served model)
+#
+# The compress state rows (the compressor's and the indexer compressor's kv | score
+# projection of a row): arithmetic changed on purpose. The launch adds a row's products
+# in fp32 and rounds the sum once to bf16. SGLang's product for a verify step's rows is
+# another value and does not repeat its bytes on the same rows (the README's Numerics
+# has what was measured), so the bound is against the exact product rounded once and
+# none is declared against SGLang's op. The bound is a tensor's relative error of one
+# bf16 step of a value, 2^-7: nearly every element is the exact product rounded once,
+# one whose fp32 sum lies on the other side of a rounding point is a step off, and one
+# whose product is near 0 can be several of its own steps off
+# (test/kernels/deepseek_v4/check_attn_comp.py holds the bound, prints how many
+# elements differ and by how many steps, and prints SGLang's op beside).
 NUMERICS = Numerics(
     NumericsKind.TOLERANCE,
     {
         # the layer's residual streams out (the kernel rounds as the original V4 path)
         "layer.x_out.cosine": 0.999,
         "layer.x_out.rel": 0.05,
+        # the compress state rows, as a tensor, against the exact product rounded once
+        # to bf16
+        "attn.kv_score.rel": 2.0**-7,
     },
 )
 
@@ -438,7 +468,7 @@ class _Built:
         return hidden, pre_hc_head
 
 
-def _build(model, hf_config, ctx) -> _Built:
+def _build(model, hf_config, ctx):
     import logging
 
     from sglang.srt.mem_cache.deepseek_v4_memory_pool import (
@@ -450,6 +480,15 @@ def _build(model, hf_config, ctx) -> _Built:
     from sgl_amd_mono.deepseek_v4.gfx950.weights import Checkpoint
 
     log = logging.getLogger(__name__)
+    serves, why = layer_launch.serves(model, hf_config)
+    if serves:
+        # one request's DSpark verify of 7 rows: each layer in two span launches
+        return layer_launch.build(model, hf_config, ctx)
+    if _tokens_per_request() > 1:
+        log.info(
+            "DeepSeek-V4 monokernels: the verify steps run the one-launch layer (%s)",
+            "; ".join(why),
+        )
     p = get_parallel()
     t0 = time.perf_counter()
     layers = _layers(model, hf_config, Checkpoint(hf_config._name_or_path), ctx.copies)

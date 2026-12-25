@@ -5,12 +5,16 @@ launch, kept free of FlyDSL so it is testable without a GPU.
 A launch serves R requests x L verify tokens = S rows (S <= 32). Every activation
 mailbox is row-major [S][n], row t = request t // L, draft step t % L."""
 
+import dataclasses
+import functools
+
 from sgl_amd_mono.common.plan import BLOCKS, THREADS, WAVES, padded
 
 from .config import (
     FP8_BLOCK,
     GDN_HV,
     GDN_QKVZ,
+    HC,
     HC_DIM,
     HC_LOWRANK,
     HIDDEN,
@@ -132,6 +136,8 @@ MAX_CTX = MAX_BLOCKS * 4  # 294912 >= max_position_embeddings (262144) + verify 
 ATT_CHUNK = 64  # tokens per attention split
 ATT_CHUNKS = 2048 // ATT_CHUNK + 1  # 32 block chunks + 1 tail chunk
 ATT_TASKS = ATT_CHUNKS  # per token; one task covers both kv heads
+# the block chunks (stage qsa_attn); the tail chunk runs in qsa_tail
+ATT_BLK_TASKS = ATT_CHUNKS - 1
 PART_STRIDE = 24 * 256 + 2 * 24  # per task: o[24][256], m[24], l[24]
 MERGE_TASKS = 24  # one per (token, head)
 PREP_Q_TASKS = 24  # CTAs [0, 24): one attention q head each (all tokens)
@@ -145,6 +151,29 @@ PREP_IDX_CTA0 = 26
 # a stage leaves idle issue the next stage's weights while it runs (every CTA still
 # walks the stages in order: deadlock-free, outputs unchanged).
 MIXA_BASE = DN_RG  # mix-a down past the MoE combine's CTAs [0, 160)
+# branch-aligned mixer K split: one K slice per HC branch (84 down tasks), and a
+# placement shift so the down tasks end where the previous stage's CTAs start (both
+# mixers follow a 160-CTA stage: the MoE combine, out_proj) and the up tasks run on
+# exactly those CTAs. The gate tile publishes rstd [T][4] in the injp slice
+# MIX_RSTD_SLICE, past the branch split's 4 slices.
+# a K slice is one branch's HIDDEN inputs: rstd per (row, branch)
+MIX_BRANCH_KSPLIT = HC
+assert HC_DIM // MIX_BRANCH_KSPLIT == HIDDEN
+MIX_BRANCH_DOWN_TASKS = MIX_DOWN_RG * MIX_BRANCH_KSPLIT  # 84
+assert OUT_RG == DN_RG
+MIX_SHIFT = (BLOCKS - DN_RG - MIX_BRANCH_DOWN_TASKS) % BLOCKS  # 12
+MIX_RSTD_SLICE = MIX_KSPLIT - 1
+assert MIX_BRANCH_KSPLIT <= MIX_RSTD_SLICE
+
+
+def mix_down_tasks(branch):
+    """Down tasks of a mix (branch: the branch-aligned K split)."""
+    return MIX_BRANCH_DOWN_TASKS if branch else MIX_DOWN_TASKS
+
+
+def mix_shift(branch):
+    """Placement shift of a mix's down tasks past its base."""
+    return MIX_SHIFT if branch else 0
 
 
 def op_base(kind, T):
@@ -160,9 +189,11 @@ def mixm_base(kind, T):
     return (op_base(kind, T) + OUT_RG) % 256
 
 
-def router_base(kind, T):
-    """router base: past the mix-m up tasks."""
-    return (mixm_base(kind, T) + MIX_DOWN_TASKS + MIX_UP_TASKS) % 256
+def router_base(kind, T, branch):
+    """router base: past the mix-m up tasks (branch: the branch-aligned K split's
+    shifted down tasks)."""
+    down = mix_shift(branch) + mix_down_tasks(branch)
+    return (mixm_base(kind, T) + down + MIX_UP_TASKS) % 256
 
 
 # QSA prep tasks start at CTA PREP_BASE (past the CTAs [0, 104) with a 4th qsa_proj
@@ -174,6 +205,113 @@ SCORES_BASE = PREP_BASE + PREP_IDX_CTA0 + MAX_R
 def sel2_cta0(T):
     """CTAs [256 - T, 256): merge of the segment top-512s of row t (long contexts)."""
     return 256 - T
+
+
+def _tail_ctas(base, T):
+    return {(base + t) % 256 for t in range(T)}
+
+
+def scores_ctas(R):
+    """CTAs of the index scores at an ~8k context: 2048 + 1 compressed blocks -> 129 tiles of 16 per request,
+    8 tiles per CTA (the 129th, the newest block, gates the select of the request's last rows). Longer contexts
+    use more CTAs and can reach the tail's; that costs only the tail, which runs after the scores (stage order)."""
+    return (R * (2048 // 16 + 1) + 7) // 8
+
+
+def tail_base(R, T):
+    """QSA attention tail chunk of row t on CTA tail_base + t (stage qsa_tail): past the index scores' CTAs, or,
+    if that reaches the select CTAs, just below the prep CTAs. Placement only: the tail polls prep outputs
+    alone, so any CTA range is deadlock-free."""
+    base = (SCORES_BASE + scores_ctas(R)) % 256
+    if _tail_ctas(base, T) & set(range(sel2_cta0(T), 256)):
+        base = PREP_BASE - T
+    return base
+
+
+def _check_tail_base():
+    for R in range(1, 9):
+        for L in range(1, 32 // R + 1):
+            T = R * L
+            tail = _tail_ctas(tail_base(R, T), T)
+            prep = {(PREP_BASE + k) % 256 for k in range(PREP_IDX_CTA0 + R)}
+            scores = {(SCORES_BASE + k) % 256 for k in range(scores_ctas(R))}
+            sel = set(range(sel2_cta0(T), 256))
+            assert not tail & (prep | scores | sel), (R, L)
+
+
+_check_tail_base()
+
+
+# QSA index-chain hoist: qsa_proj runs its task n on tile (n + k0) % QP_RG, k0 = the
+# first KV tile (QP_K_OFF / 16), so round 0 (tasks [0, 256)) holds the KV and the
+# index tiles. The index chain (index scores with the inline index prep, select,
+# merge-select) runs on the contiguous "chain" CTAs [sbase, 256) right after their
+# round-0 tile: the scores on [sbase, 256 - T), select from CTA 255 down (as before).
+# The tiles past round 0 go to the CTAs [0, sbase) only (tile 256 + m on CTA
+# m % sbase), after the chain in program order. Enabled only with the inline index
+# prep and when those rounds are no more than the plain order's.
+@dataclasses.dataclass(frozen=True)
+class QsaHoist:
+    sbase: int  # first chain CTA: index scores base, and the index-key stores' base
+    k0: int  # tile of task 0
+    nti: int  # rounds past round 0 (tiles of the CTAs [0, sbase) after the chain)
+    tail: int  # QSA attention tail chunk of row t on CTA tail + t
+
+
+def qsa_inline(T: int) -> bool:
+    """Whether T rows fit the index prep inlined into the index scores (every scores CTA
+    normalizes / ropes the index q rows itself and compresses the groups completed
+    inside the batch; the ring / rope-position / compressed-key stores run in
+    stage_qsa_prep's "writes" part after the attention). The kernel inlines it only
+    with the index-chain hoist (qsa_hoist), which requires it."""
+    return T <= 8
+
+
+@functools.cache
+def qsa_hoist(R: int, L: int):
+    """The QsaHoist geometry of R requests x L rows, or None (plain qsa_proj order).
+    Only with the inline index prep, so the chain has no index-prep stage."""
+    T = R * L
+    if not qsa_inline(T):
+        return None
+    sbase = BLOCKS - T - scores_ctas(R)
+    extra = QP_RG - BLOCKS
+    nti_plain = (QP_RG + BLOCKS - 1) // BLOCKS - 1
+    if sbase < T + PREP_IDX_CTA0 or extra <= 0:
+        return None
+    nti = (extra + sbase - 1) // sbase
+    if nti > nti_plain:
+        return None
+    prep = set(range(PREP_BASE, PREP_BASE + PREP_IDX_CTA0))
+    tail = sbase - T
+    if {(tail + t) % BLOCKS for t in range(T)} & prep:
+        tail = (PREP_BASE - T) % BLOCKS
+    assert all(0 <= (tail + t) % BLOCKS < sbase for t in range(T)), (R, L)
+    return QsaHoist(sbase=sbase, k0=QP_K_OFF // 16, nti=nti, tail=tail)
+
+
+def _check_qsa_hoist():
+    """Replays the kernel's hoisted qsa_proj tile mapping (stage_qsa_proj "r0" / "r123":
+    the clamp to the last tile and the last round's live mask included): round 0 holds
+    every KV and index tile, and the two parts compute every tile exactly once."""
+    extra = QP_RG - BLOCKS
+    for R in range(1, 9):
+        for L in range(1, 32 // R + 1):
+            h = qsa_hoist(R, L)
+            if h is None:
+                continue
+            r0 = [(bid + h.k0) % QP_RG for bid in range(BLOCKS)]
+            assert set(range(QP_K_OFF // 16, QP_RG)) <= set(r0), (R, L)
+            later = [
+                (BLOCKS + min(bid + i * h.sbase, extra - 1) + h.k0) % QP_RG
+                for bid in range(h.sbase)
+                for i in range(h.nti)
+                if extra % h.sbase == 0 or i + 1 < h.nti or bid + i * h.sbase < extra
+            ]
+            assert sorted(r0 + later) == list(range(QP_RG)), (R, L)
+
+
+_check_qsa_hoist()
 
 
 SEL_STRIDE = 1026  # pairs per token: (block, loc) as 2 pairs each, count at pair 1024
@@ -281,7 +419,8 @@ def scratch_layout(n_layers: int, T: int, R: int = 1):
         add(p + "ip", T * IP_ROWS // 2)  # bf16 pairs
         # per (token, head, split) sum of squares of the GDN output
         add(p + "ssq", T * GDN_HV * MAX_CORE_SPLIT)
-        # per (row, producer task) max |og| (the FP8 activation scale)
+        # per (row, producer task) max |og| (the FP8 activation scale); with the norm in out_proj
+        # (sum of o^2, max |og|), 2 words, so 2 * core_split <= MAX_CORE_SPLIT (asserted by the kernel)
         add(p + "og_amax", T * GDN_HV * MAX_CORE_SPLIT)
         add(p + "h1", T * HC_DIM // 2)  # bf16 pairs
         add(p + "h1ssq", T * 4 * NPART)

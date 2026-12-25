@@ -235,6 +235,10 @@ NUMERICS = Numerics(
         # keys, where the top-k already parts at the threshold; 0.020 below 9K); the
         # o_proj scales x1.2 give 0.197 to 0.21, so the bound sits between them.
         "dense.attn.rel": 0.15,
+        # The same past check.LONG_KEYS keys, where it follows how many of its top-k keys
+        # the launch and SGLang pick apart: healthy CI jobs reach 0.152 (GLM-5.2 at TP 2,
+        # 102K keys), and 0.067 on shorter rows. The o_proj scales above fail both.
+        "dense.attn_long.rel": 0.19,
         "dense.mid.rel": 1.7e-4,
         "dense.x.rel": 2.8e-2,
         "dense.excess.rel": 0.11,
@@ -576,7 +580,7 @@ class _Built:
                 L, ref, out[:S], positions, forward_batch, S, step=step, scores=scores
             )
             if L.w.dense:
-                check.dense(L, L.ops[W], ref, out[:S], S)
+                check.dense(L, L.ops[W], ref, out[:S], positions[:S])
         return out
 
     @staticmethod

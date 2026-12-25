@@ -53,6 +53,7 @@ jobs:
       mode: ${{ steps.matrix.outputs.mode }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       sha: ${{ steps.matrix.outputs.sha }}
+      date: ${{ steps.matrix.outputs.date }}
       image: ${{ steps.image.outputs.image }}
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +73,7 @@ jobs:
           matrix="$(python3 scripts/ci/models.py "$mode" --models "$MODELS" $SPEED)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
           echo "matrix: $matrix"
 
       - name: Image
@@ -163,6 +165,25 @@ jobs:
         with:
           path: artifacts
 
+      # What failed at the last scheduled run, for the report to tell the new failures.
+      # Only those runs keep it: one started by hand may run other models or images. If
+      # it cannot be read, the report goes on without it and hands nothing on, so the
+      # next one compares with the same run.
+      - name: Earlier failures
+        id: earlier
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          runs="$(gh run list -w nightly-amd.yml -e schedule -s completed -L 10 --json databaseId -q '.[].databaseId')"
+          for run in $runs; do
+            n="$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=nightly-state" --jq .total_count)"
+            [[ "$n" != 0 ]] || continue
+            gh run download "$run" -n nightly-state
+            break
+          done
+
       - name: Report
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,6 +197,15 @@ jobs:
           expect="$(jq -r 'map(.model) | join(",")' <<< "$MATRIX")"
           python3 harness/scripts/ci/report.py --nightly --results results --expect "$expect" \
             --title "AMD ${{ needs.plan.outputs.mode }} (main)" \
-            --run-url "$RUN_URL" --out report.md > /dev/null || rc=$?
+            --run-url "$RUN_URL" --date "${{ needs.plan.outputs.date }}" \
+            --failures failures.json --out report.md > /dev/null || rc=$?
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'schedule' && steps.earlier.outcome == 'success'
+        with:
+          name: nightly-state
+          path: failures.json
+          retention-days: 90
+          overwrite: true

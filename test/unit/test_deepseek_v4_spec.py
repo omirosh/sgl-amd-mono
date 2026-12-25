@@ -54,12 +54,17 @@ def test_each_deepseek_v4_model_finds_its_own_spec():
             model_type=model_type,
         )
         assert found is spec, why
-    # V4-Pro's DSpark draft keeps SGLang's forward: no spec, not a refusal
-    assert not registry.spec_registered(
+    # V4-Pro's DSpark draft has a spec of its own, which builds its kernels beside a
+    # target on the span launches alone (deepseek_v4/draft.py)
+    from sgl_amd_mono.deepseek_v4 import draft
+
+    found, why = find(
         backend=sgl_amd_mono.BACKEND,
         architectures=["DeepseekV4ForCausalLMDSpark"],
+        isa="gfx950",
         model_type="deepseek_v4",
     )
+    assert found is draft.SPEC, why
 
 
 def reasons(hf=PRO, **kw):
