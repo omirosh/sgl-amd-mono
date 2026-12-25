@@ -30,9 +30,7 @@ from glm53_flash_server import (
     MTP,
     WIDE_MTP,
 )
-from sglang.test.kl_test_utils import (
-    test_input_output_logprobs_match_helper as assert_logprobs_match,
-)
+from prefill_match import assert_matches_prefill
 from sglang.test.sgl_eval_utils import run_sgl_eval
 from sglang.test.test_utils import (
     DEFAULT_URL_FOR_TEST,
@@ -50,6 +48,11 @@ GSM8K_BOUND = 0.90
 # Decode against prefill, one batch of prompts at a time (every decode step covered);
 # the normal path itself averages about 0.04 on 8 prompts
 KL_BOUND = 0.06
+# Each prompt's own limit: 1.25 times its highest KL in 342 CI batches (to 2026-12-24),
+# at least 0.15. The mean of a batch's lowest 60% reached 0.015 there (0.018 is 1.2 times)
+KL_LIMITS = (0.15, 0.15, 0.15, 0.15, 0.32, 0.15, 0.15, 0.31)
+KL_LIMITS += (0.15, 0.32, 0.42, 0.15, 0.45, 0.15, 0.18, 0.36)
+KL_LOW_BOUND = 0.018
 # MTP (3 draft tokens) accepts about 3.3 tokens a step on this GSM8K run at TP4;
 # the bound is for gross failures
 MTP_ACCEPT_BOUND = 2.5
@@ -112,11 +115,12 @@ class TestMonokernelDecode(CustomTestCase):
         # another's reads none of this batch's pages
         for rows in (2, 3, 7, 8, 11, 16):
             requests.post(DEFAULT_URL_FOR_TEST + "/flush_cache").raise_for_status()
-            assert_logprobs_match(
-                DEFAULT_URL_FOR_TEST,
-                {MODEL: {"kl_div": KL_BOUND}},
+            assert_matches_prefill(
                 MODEL,
-                max_samples=rows,
+                KL_BOUND,
+                rows,
+                limits=KL_LIMITS,
+                low_bound=KL_LOW_BOUND,
                 max_new_tokens=512,
                 trust_remote_code=True,
             )

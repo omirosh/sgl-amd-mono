@@ -1,0 +1,5 @@
+# sgl-eval's math prompt, asking for the steps before the answer
+user: |-
+  Solve the following math problem. Reason step by step, then put the answer (and only answer) inside \boxed{{}}.
+
+  {problem}

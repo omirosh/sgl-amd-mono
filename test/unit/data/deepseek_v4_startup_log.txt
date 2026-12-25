@@ -1,0 +1,201 @@
+[2026-12-19 13:36:46 TP0 PID27001] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP5 PID27006] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP3 PID27004] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP6 PID27007] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP7 PID27008] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP4 PID27005] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP2 PID27003] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:36:46 TP1 PID27002] DSV4 verify metadata: routing DeepseekV4HipRadixBackend.init_forward_metadata_in_graph (one launch where it agrees with SGLang's build)
+[2026-12-19 13:37:13 TP3 PID27004] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 3
+[2026-12-19 13:37:13 TP2 PID27003] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 2
+[2026-12-19 13:37:13 TP4 PID27005] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 4
+[2026-12-19 13:37:13 TP5 PID27006] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 5
+[2026-12-19 13:37:13 TP1 PID27002] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 1
+[2026-12-19 13:37:13 TP0 PID27001] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 0
+[2026-12-19 13:37:13 TP7 PID27008] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 7
+[2026-12-19 13:37:13 TP6 PID27007] monokernel deepseek_v4_hip: verify steps of 1 x 7 rows: pre and post launches in layers 0-60 (61 of 61), the post launch with the next layer's pre in layers 0-59 (60); check: first; hooks set: none; rank 6
+[2026-12-19 13:37:49 TP0 PID27001] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP7 PID27008] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP6 PID27007] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP5 PID27006] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP4 PID27005] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP2 PID27003] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP3 PID27004] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:37:49 TP1 PID27002] monokernel deepseek_v4_dspark_draft_hip: draft kernels at batches [1]
+[2026-12-19 13:39:58 TP0 PID27001] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP3 PID27004] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP2 PID27003] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP1 PID27002] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP4 PID27005] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP6 PID27007] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP5 PID27006] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:39:58 TP7 PID27008] DSV4 verify metadata: the target verify graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:00 TP0 PID27001] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP2 PID27003] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP3 PID27004] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP1 PID27002] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP6 PID27007] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP7 PID27008] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP4 PID27005] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:00 TP5 PID27006] DSV4 verify metadata: the target verify graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:03 TP2 PID27003] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP1 PID27002] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP3 PID27004] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP0 PID27001] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP4 PID27005] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP5 PID27006] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP6 PID27007] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:03 TP7 PID27008] DSV4 verify metadata: the target verify graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:04 TP2 PID27003] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP3 PID27004] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP1 PID27002] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP4 PID27005] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP0 PID27001] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP5 PID27006] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP6 PID27007] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:04 TP7 PID27008] DSV4 verify metadata: the target verify graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:05 TP2 PID27003] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP3 PID27004] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP1 PID27002] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP0 PID27001] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP5 PID27006] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP6 PID27007] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP4 PID27005] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:05 TP7 PID27008] DSV4 verify metadata: the target verify graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:06 TP2 PID27003] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP3 PID27004] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP1 PID27002] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP0 PID27001] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP4 PID27005] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP6 PID27007] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP7 PID27008] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:06 TP5 PID27006] DSV4 verify metadata: the target verify graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:07 TP2 PID27003] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP3 PID27004] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP0 PID27001] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP1 PID27002] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP4 PID27005] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP6 PID27007] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP5 PID27006] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:07 TP7 PID27008] DSV4 verify metadata: the target verify graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:08 TP0 PID27001] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP6 PID27007] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP5 PID27006] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP7 PID27008] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP4 PID27005] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP3 PID27004] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP2 PID27003] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:08 TP1 PID27002] DSV4 verify metadata ('verify_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:21 TP0 PID27001] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP1 PID27002] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP2 PID27003] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP7 PID27008] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP3 PID27004] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP6 PID27007] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP4 PID27005] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP5 PID27006] monokernel deepseek_v4_hip: the first eager step of 1 x 7 rows made span launches nextPre 60 of 60, post 121 of 61, pre 121 of 1
+[2026-12-19 13:40:21 TP0 PID27001] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP1 PID27002] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP2 PID27003] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP3 PID27004] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP7 PID27008] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP5 PID27006] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP4 PID27005] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP6 PID27007] DSV4 verify metadata: the target verify graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:21 TP0 PID27001] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP1 PID27002] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP0 PID27001] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP7 PID27008] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP2 PID27003] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP1 PID27002] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP2 PID27003] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP7 PID27008] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP6 PID27007] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP3 PID27004] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP5 PID27006] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP6 PID27007] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP4 PID27005] monokernel deepseek_v4_hip: the first captured in a graph step of 1 x 7 rows made span launches nextPre 60 of 60, post 61 of 61, pre 1 of 1
+[2026-12-19 13:40:21 TP3 PID27004] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP5 PID27006] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:21 TP4 PID27005] monokernel deepseek_v4_hip on gfx950 runs target_verify steps of batch size [1] x 7 tokens (1 of 8 captured decode graphs); every other step runs the standard path
+[2026-12-19 13:40:24 TP0 PID27001] DSpark draft: the sampled Markov block in one launch at batch sizes [1]
+[2026-12-19 13:40:31 TP0 PID27001] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP2 PID27003] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP5 PID27006] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP1 PID27002] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP7 PID27008] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP3 PID27004] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP6 PID27007] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP4 PID27005] DSV4 verify metadata: the draft graph of 8 requests is SGLang's build by design (batch 8 > 1)
+[2026-12-19 13:40:31 TP0 PID27001] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP2 PID27003] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP6 PID27007] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP3 PID27004] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP1 PID27002] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP5 PID27006] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP7 PID27008] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP4 PID27005] DSV4 verify metadata: the draft graph of 7 requests is SGLang's build by design (batch 7 > 1)
+[2026-12-19 13:40:31 TP2 PID27003] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP0 PID27001] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP3 PID27004] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP1 PID27002] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP4 PID27005] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP5 PID27006] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP6 PID27007] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP7 PID27008] DSV4 verify metadata: the draft graph of 6 requests is SGLang's build by design (batch 6 > 1)
+[2026-12-19 13:40:31 TP1 PID27002] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP2 PID27003] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP4 PID27005] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP0 PID27001] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP3 PID27004] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP5 PID27006] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP6 PID27007] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:31 TP7 PID27008] DSV4 verify metadata: the draft graph of 5 requests is SGLang's build by design (batch 5 > 1)
+[2026-12-19 13:40:32 TP2 PID27003] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP0 PID27001] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP3 PID27004] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP1 PID27002] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP7 PID27008] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP6 PID27007] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP4 PID27005] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP5 PID27006] DSV4 verify metadata: the draft graph of 4 requests is SGLang's build by design (batch 4 > 1)
+[2026-12-19 13:40:32 TP2 PID27003] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP3 PID27004] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP0 PID27001] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP7 PID27008] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP1 PID27002] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP6 PID27007] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP5 PID27006] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP4 PID27005] DSV4 verify metadata: the draft graph of 3 requests is SGLang's build by design (batch 3 > 1)
+[2026-12-19 13:40:32 TP2 PID27003] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP3 PID27004] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP1 PID27002] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP0 PID27001] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP7 PID27008] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP6 PID27007] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP5 PID27006] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP4 PID27005] DSV4 verify metadata: the draft graph of 2 requests is SGLang's build by design (batch 2 > 1)
+[2026-12-19 13:40:32 TP0 PID27001] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP7 PID27008] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP6 PID27007] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP4 PID27005] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP5 PID27006] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP2 PID27003] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP3 PID27004] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:32 TP1 PID27002] DSV4 verify metadata ('draft_meta', 1): one launch, bit for bit SGLang's
+[2026-12-19 13:40:33 TP3 PID27004] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP3 PID27004] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP0 PID27001] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP2 PID27003] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP1 PID27002] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP5 PID27006] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP0 PID27001] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP2 PID27003] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP1 PID27002] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP5 PID27006] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP7 PID27008] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP6 PID27007] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP4 PID27005] DSV4 verify metadata: the draft graph of 1 requests captures the fused build (one launch)
+[2026-12-19 13:40:33 TP7 PID27008] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP6 PID27007] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels
+[2026-12-19 13:40:33 TP4 PID27005] monokernel deepseek_v4_dspark_draft_hip on gfx950: draft steps of batch size 1 x 6 tokens in a captured graph run the draft kernels

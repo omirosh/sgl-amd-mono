@@ -226,7 +226,13 @@ class TestMonokernelFault(CustomTestCase):
                     "SGLANG_PYSPY_DUMP_BEFORE_CRASH": "0",
                     "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0",
                 },
-                extra_args=["--watchdog-timeout", "120"],
+                # one request: compile and capture batch size 1 only
+                extra_args=[
+                    "--watchdog-timeout",
+                    "120",
+                    "--cuda-graph-max-bs-decode",
+                    "1",
+                ],
                 log=(out, err),
             )
             try:

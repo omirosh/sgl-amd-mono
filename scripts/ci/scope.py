@@ -5,13 +5,15 @@
 
 ``files.json`` is the PR's file list as the GitHub API returns it (``pulls/N/files``:
 ``filename``, ``status``, ``patch``). Reads the PR's tree (``--pr-dir``) for its model
-READMEs only; nothing from the PR runs here. Writes ``scope.json`` (``common`` and the
-models, each with its checks) and, under GitHub Actions, the ``matrix`` (the models:
-a JSON list of {model, checks}, the checks comma-separated), ``common_checks``,
-``has_models`` and ``title_type`` step outputs.
+READMEs and its spec registry; nothing from the PR runs here. Writes ``scope.json``
+(``common`` and the models, each with its checks) and, under GitHub Actions, the
+``matrix`` (the models: a JSON list of {model, checks}, the checks comma-separated),
+``common_checks``, ``has_models`` and ``title_type`` step outputs.
 """
 
 import argparse
+import ast
+import hashlib
 import json
 import os
 import re
@@ -31,6 +33,8 @@ TITLE = re.compile(r"^\[(\w+)\] ")
 # The models a PR can run: an entry with "pr": False (models.py) runs only when
 # named, in a dispatch's `models`.
 PR_MODELS = {k: m for k, m in MODELS.items() if m.get("pr", True)}
+# The spec registry. Its tables name each architecture's spec; the rest is shared code.
+REGISTRY, TABLES = "sgl_amd_mono/__init__.py", ("SPECS", "IMPLEMENTATIONS")
 
 
 def package_of(path: str):
@@ -54,6 +58,60 @@ def package_of(path: str):
     return None
 
 
+def before(text: str, patch: str) -> str:
+    """A file before the PR: ``text`` with the API's ``patch`` of it undone."""
+    new, old, at = text.split("\n"), [], 0
+    for line in patch.split("\n"):
+        if m := re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", line):
+            old += new[at : int(m[1]) - 1]
+            at = int(m[1]) - 1
+        elif line.startswith("-"):
+            old.append(line[1:])
+        elif not line.startswith("\\"):  # "\ No newline at end of file"
+            old += [] if line.startswith("+") else [new[at]]
+            at += 1
+    return "\n".join(old + new[at:])
+
+
+def registry_entries(text: str):
+    """The registry's entries, {(implementation, architecture, model type): spec path},
+    and the rest of the module, comments aside. Parsed, never run."""
+    tree, entries = ast.parse(text), {}
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if (name := ast.unparse(target)) in TABLES:
+                table, node.value = ast.literal_eval(node.value), None
+                for impl, t in ({"": table} if name == "SPECS" else table).items():
+                    for (arch, model_type), path in t.items():
+                        entries[impl, arch, model_type] = path
+    return entries, ast.dump(tree)
+
+
+def registered(files, pr_dir: Path):
+    """The architectures whose registry entries a PR changes, and the packages of those
+    entries; None if it changes anything else in the registry, or that cannot be told."""
+    try:
+        f = next(f for f in files if f["filename"] == REGISTRY)
+        path, patch = pr_dir / REGISTRY, f["patch"]  # (a large diff has no patch)
+        text = b"" if path.is_symlink() else path.read_bytes()
+        # a push after this checkout changes the PR's file list, not the checkout
+        if hashlib.sha1(b"blob %d\0" % len(text) + text).hexdigest() != f["sha"]:
+            raise ValueError("the checkout has another version of it")
+        if len(re.findall(r"^[+-]", patch, re.M)) != f["changes"]:
+            raise ValueError("its patch is not whole")
+        new, rest = registry_entries(text.decode())
+        old, rest_before = registry_entries(before(text.decode(), patch))
+        changed = old.items() ^ new.items()
+        names = {
+            n for (_, arch, _), path in changed for n in (arch, path.split(".")[1])
+        }
+    except Exception as e:
+        print(f"{REGISTRY}: {type(e).__name__}: {e}; every model runs")
+        return None
+    return names if rest == rest_before else None
+
+
 # Why a model's job has no server-speed or no server-accuracy: the sentence the
 # report prints under the job's title.
 TESTS_ONLY = (
@@ -62,7 +120,7 @@ TESTS_ONLY = (
 SPEED_ONLY = "no server-accuracy"
 
 
-def models_for(files):
+def models_for(files, pr_dir: Path):
     """The models a file list runs: {model: (why, speed, accuracy)}, the last two
     as ``models.checks_for`` takes them. Every model job runs server-startup,
     server-tests, kernel-tests and kernel-speed, and on top of them:
@@ -71,11 +129,14 @@ def models_for(files):
       server-accuracy;
     * shared code changed (every model runs, and ``common``), or code changed in
       more than ``MAX_PACKAGES_MEASURED`` model packages (a refactor): server-speed;
+    * a registry entry it uses (one of its ``archs``, or of its packages) changed, and
+      nothing else in the registry: server-speed;
     * only its tests changed: neither, which would measure the same kernels as
       the base branch.
 
     ``common`` (unit-tests and the common kernel-tests) also runs when no model changed."""
-    changed = [f["filename"] for f in files]
+    # (a renamed file counts for its old path too)
+    changed = [f[k] for f in files for k in ("filename", "previous_filename") if k in f]
     code = {
         p for f in changed if f.startswith("sgl_amd_mono/") and (p := package_of(f))
     }
@@ -89,9 +150,16 @@ def models_for(files):
         for key, m in PR_MODELS.items()
         if set(m["packages"]) & tests
     }
-    shared = sorted({f for f in changed if f.startswith(SHARED_PATHS)})
+    shared = {f for f in changed if f.startswith(SHARED_PATHS)}
+    specs = registered(files, pr_dir) if REGISTRY in shared else set()
+    if specs is not None:
+        shared.discard(REGISTRY)
+        for key, m in PR_MODELS.items():
+            if hit := specs & {*m["packages"], *m.get("archs", specs)}:
+                why = f"the registered spec of {', '.join(sorted(hit))} changed"
+                models[key] = (f"{why}; {SPEED_ONLY}", True, False)
     if shared:
-        why = f"shared code changed ({', '.join(shared[:3])})"
+        why = f"shared code changed ({', '.join(sorted(shared)[:3])})"
         models = {k: (f"{why}; {SPEED_ONLY}", True, False) for k in PR_MODELS}
         models["common"] = (why, False, False)
     touched = {key: m for key, m in PR_MODELS.items() if set(m["packages"]) & code}
@@ -121,14 +189,15 @@ def models_for(files):
     left_out = sorted(
         k
         for k, m in MODELS.items()
-        if k not in PR_MODELS and set(m["packages"]) & (code | tests)
+        if k not in PR_MODELS
+        and {*m["packages"], *m.get("archs", [])} & (code | tests | specs)
     )
     if left_out:
         why = (
             f"{', '.join(left_out)} not in the PR test (a dispatch with models runs it)"
         )
         return {"common": (why, False, False)}
-    return {"common": ("no model package changed", False, False)}
+    return {"common": ("no model in the CI changed", False, False)}
 
 
 def codeowners_rule(files):
@@ -211,7 +280,7 @@ def main():
             sys.exit(f"unknown models {unknown}; known: common, {sorted(MODELS)}")
         models = {k: ("requested", True, True) for k in keys}
     else:
-        models = models_for(files)
+        models = models_for(files, Path(args.pr_dir))
     # every run tests `common` first, as a job of its own
     models.setdefault("common", ("every PR runs it before its models", False, False))
     models = {
