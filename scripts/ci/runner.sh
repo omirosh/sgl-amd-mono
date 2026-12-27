@@ -11,7 +11,7 @@
 #
 #   bash runner.sh install N                download the runner into rN, copy the job-start
 #                                           hook and write rN's .env (needs SLURM_PARTITION,
-#                                           CI_NODE_SCRATCH and CI_MODEL_ROOT; see slurm_launch.sh)
+#                                           and CI_NODE_SCRATCH; see slurm_launch.sh)
 #   bash runner.sh hook                     copy job_started_hook.sh again (after it changes)
 #   bash runner.sh register N [REPO_URL]    register rN (default https://github.com/sgl-project/sgl-amd-mono);
 #                                           reads a registration token on stdin
@@ -41,14 +41,13 @@ copy_hook() {
 
 write_env() {
   local dir=$1
-  : "${SLURM_PARTITION:?}" "${CI_NODE_SCRATCH:?}" "${CI_MODEL_ROOT:?}"
+  : "${SLURM_PARTITION:?}" "${CI_NODE_SCRATCH:?}"
   {
     echo "LANG=C.UTF-8"
     echo "SLURM_PARTITION=$SLURM_PARTITION"
     echo "SLURM_ACCOUNT=${SLURM_ACCOUNT:-$SLURM_PARTITION}"
     echo "SLURM_QOS=${SLURM_QOS:-$SLURM_PARTITION-qos}"
     echo "CI_NODE_SCRATCH=$CI_NODE_SCRATCH"
-    echo "CI_MODEL_ROOT=$CI_MODEL_ROOT"
     echo "CI_SHARED_DIR=$HOME/.sgl_amd_mono_ci"
     # Refuses every job but the PR test (with run-ci) and the nightly from main.
     echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=$HOOK"

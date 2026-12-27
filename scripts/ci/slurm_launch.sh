@@ -10,12 +10,13 @@
 # itself; from here it takes only this directory, the base branch's CI scripts.
 #
 # Usage: slurm_launch.sh MODEL CHECKS   (CHECKS: the job's checks, comma-separated;
-#        see run_model.py --checks. Not needed with CI_STAGE_ONLY)
+#        see run_model.py --checks)
+#        CI_NODE=<node> slurm_launch.sh all download   downloads every model's
+#        checkpoints to that node, and runs no check
 #
 # Runner environment (its .env):
 #   SLURM_PARTITION, SLURM_ACCOUNT, SLURM_QOS
-#   CI_NODE_SCRATCH  node-local directory for the checkouts, model mirror and cache
-#   CI_MODEL_ROOT    the checkpoints' root on shared storage (models.py's paths)
+#   CI_NODE_SCRATCH  node-local directory for the checkouts and the cache (HF models among them)
 # Job environment (the workflow): CI_IMAGE, CI_PR, CI_PR_SHA, CI_BASE_SHA (the PR's
 #   merge-base), CI_RESULTS (where to unpack the results; default
 #   $GITHUB_WORKSPACE/results/MODEL), CI_MODE (pr, the default; nightly or weekly:
@@ -32,7 +33,7 @@ set -euo pipefail
 
 MODEL="${1:?usage: slurm_launch.sh MODEL CHECKS}"
 CHECKS="${2:-}"
-if [[ -z "$CHECKS" && -z "${CI_STAGE_ONLY:-}" ]]; then
+if [[ -z "$CHECKS" ]]; then
     echo "usage: slurm_launch.sh MODEL CHECKS" >&2
     exit 2
 fi
@@ -40,7 +41,6 @@ fi
 : "${SLURM_ACCOUNT:?set in the runner environment}"
 : "${SLURM_QOS:?set in the runner environment}"
 : "${CI_NODE_SCRATCH:?set in the runner environment}"
-: "${CI_MODEL_ROOT:?set in the runner environment}"
 : "${CI_IMAGE:?}" "${CI_PR_SHA:?}" "${CI_BASE_SHA:?}"
 CI_RESULTS="${CI_RESULTS:-${GITHUB_WORKSPACE:?}/results/$MODEL}"
 TIME_LIMIT="${TIME_LIMIT:-16:00:00}"
@@ -58,7 +58,7 @@ SLURM_EXCLUDE=crsuse2-m2m-v3-025,crsuse2-m2m-v3-090
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The workflow's cleanup step cancels by this name.
-JOB_NAME="sgl-amd-mono-ci-${GITHUB_RUN_ID:-0}-${MODEL}"
+JOB_NAME="sgl-amd-mono-ci-${GITHUB_RUN_ID:-0}-${MODEL}${CI_NODE:+-$CI_NODE}"
 RUN_DIR="${CI_SHARED_DIR:-$HOME/.sgl_amd_mono_ci}/runs/${JOB_NAME}-${GITHUB_RUN_ATTEMPT:-1}"
 rm -rf "$RUN_DIR"
 mkdir -p "$RUN_DIR"
@@ -125,7 +125,7 @@ for attempt in $(seq 1 "$SUBMIT_ATTEMPTS"); do
     : > "$LOG"
     rm -f "$CI_EXIT_FILE"
     JOB_ID="$(sbatch --parsable -p "$SLURM_PARTITION" -A "$SLURM_ACCOUNT" -q "$SLURM_QOS" \
-        -N1 --exclusive --gres=gpu:8 --exclude="$SLURM_EXCLUDE" -t "$TIME_LIMIT" \
+        -N1 --exclusive --gres=gpu:8 --exclude="$SLURM_EXCLUDE" ${CI_NODE:+-w "$CI_NODE"} -t "$TIME_LIMIT" \
         -J "$JOB_NAME" --output "$LOG" "$CI_HARNESS/slurm_job.sh")"
     JOB_ID="${JOB_ID%%;*}"
     echo "Submitted job $JOB_ID (attempt $attempt/$SUBMIT_ATTEMPTS): model=$MODEL checks=$CHECKS image=$CI_IMAGE"

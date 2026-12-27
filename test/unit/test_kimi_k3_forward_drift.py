@@ -55,7 +55,9 @@ PINNED = {
     # what _run_self_attn runs outside a sequence-parallel prefill
     ("KimiK3DecoderLayer", "_attend"): (
         # SGLang #53323 ends it with an NPU-only KV prefetch (a no-op on ROCm)
-        "51156f11b0b3b988",
+        # SGLang #48371: the idle skip also reads _original_forward_mode, which only
+        # prepare_mlp_sync_batch sets; the spec refuses mlp-sync
+        "2502f3af841cdb7a",
         "_Built._pre_o_proj",
     ),
 }

@@ -170,11 +170,14 @@ PINNED = {
         "the pre launch's boundary A and the post launch's closing boundary: the "
         "fused mHC post + pre of layers 1 and up, and what it returns",
     ),
+    # SGLang #48094: the Triton boundary is handed the next RMSNorm's weight and eps and
+    # folds that norm in on gfx1250 with a bf16 weight, nowhere else. On gfx950 it calls
+    # its kernel and returns what it did; AITER's boundary is not touched
     (
         "srt/models/deepseek_common/amd/deepseek_v4_fused_mhc.py",
         "try_mhc_fused_post_pre_boundary",
     ): (
-        "c9312d8f5bfd3ccd",
+        "69220c2577490e3b|c9312d8f5bfd3ccd",
         "the same two boundaries (AITER's kernel first, else the Triton one)",
     ),
     (

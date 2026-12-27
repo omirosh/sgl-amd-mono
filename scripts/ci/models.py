@@ -12,7 +12,7 @@ An entry's fields, and the check each feeds:
 * ``kernel_tests``: kernel-tests;
 * ``microbench`` (kernel timing scripts): kernel-speed;
 * ``recipe`` (a module under ``test/e2e`` and its argument list; or ``env`` /
-  ``args`` given here) and ``paths`` (the checkpoints on the CI nodes): the server
+  ``args`` given here) and ``paths`` (env var -> Hugging Face repo ID): the server
   of server-startup, server-speed and server-accuracy;
 * ``e2e_tests`` and ``server_tests_timeout`` (seconds, 6 h if unset): server-tests;
 * ``concurrency``, ``gate_concurrency`` and ``tpot_loss`` ({concurrency: the TPOT
@@ -24,45 +24,9 @@ An entry's fields, and the check each feeds:
 draft's (a draft can be another model's), as SGLang names them: a PR that only changes
 registered specs runs the models that use them.
 
-An entry without a checkpoint on the CI nodes, or on a GPU the nodes do not
-have, still runs its kernel tests; the report names what it could not run.
+An entry the nodes cannot serve (``blocked``: why; or a GPU they do not have) still
+runs its kernel tests; the report names what it could not run.
 """
-
-import os
-
-# The checkpoint root on the cluster's shared storage (the runner's environment
-# sets it). A job mirrors its model's checkpoints to the node's local disk first
-# (slurm_job.sh) and serves them from there, at the same paths.
-HF = os.environ.get("CI_MODEL_ROOT", "/models")
-
-# Every checkpoint the library supports, by Hugging Face ID under HF, kept on the
-# CI nodes' local disk (`python3 models.py checkpoints`; a staging job with
-# CI_MODEL=all mirrors them), including the models CI cannot serve yet.
-CHECKPOINTS = [
-    f"{HF}/{repo}"
-    for repo in (
-        "deepseek-ai/DeepSeek-V4.1-Flash",
-        "deepseek-ai/DeepSeek-V4-Pro",
-        "deepseek-ai/DeepSeek-V4-Pro-DSpark",
-        "zai-org/GLM-5.3",
-        "amd/GLM-5.2-MXFP4",
-        "amd/GLM-5.3-Quark-MXFP4-AttnFP8",
-        "amd/GLM-5.3-Flash-Quark-MXFP4",
-        "moonshotai/Kimi-K3",
-        "amd/Kimi-K3-Quark-MXFP4-AttnFP8",
-        "RadixArk/Kimi-K3-DSpark",
-        "moonshotai/Kimi-K3.1-Pro",
-        "RadixArk/Kimi-K3.1-DFlash2",
-        "MiniMaxAI/MiniMax-M3.1-Flash",
-        "amd/MiniMax-M3.1-Flash-Quark-MXFP4",
-        "Qwen/Qwen3.5-397B-A17B-FP8",
-        "amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8",
-        "Qwen/Qwen4-35B-A3B-1118",
-        "amd/Qwen3.8-2.4T-A95B-Quark-MXFP4",
-        "amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4",
-        "RadixArk/Muse-Spark-Open-DFlash2",
-    )
-]
 
 # The CI nodes' GPU.
 GPU = "mi355x"
@@ -209,8 +173,8 @@ MODELS = {
         "archs": ["ErgoForCausalLM", "DSparkDraftModel"],
         "tp": 8,
         "paths": {
-            "ERGO_MODEL_PATH": f"{HF}/Amazon-FMR/Ergo",
-            "ERGO_DRAFT_MODEL_PATH": f"{HF}/Amazon-FMR/Ergo-dspark",
+            "ERGO_MODEL_PATH": "Amazon-FMR/Ergo",
+            "ERGO_DRAFT_MODEL_PATH": "Amazon-FMR/Ergo-dspark",
         },
         "recipe": ("ergo_server", "ARGS"),
         "kernel_tests": [
@@ -235,9 +199,7 @@ MODELS = {
         "packages": ["deepseek_v41"],
         "archs": ["DeepseekV4ForCausalLM", "DeepseekV4ForCausalLMDSpark"],
         "tp": 4,
-        "paths": {
-            "DEEPSEEK_V41_FLASH_MODEL_PATH": f"{HF}/deepseek-ai/DeepSeek-V4.1-Flash"
-        },
+        "paths": {"DEEPSEEK_V41_FLASH_MODEL_PATH": "deepseek-ai/DeepSeek-V4.1-Flash"},
         "recipe": ("deepseek_v41_server", "ARGS"),
         "kernel_tests": [
             "test/kernels/test_deepseek_v41_kernels.py",
@@ -261,10 +223,10 @@ MODELS = {
         "archs": ["DeepseekV4ForCausalLM", "DeepseekV4ForCausalLMDSpark"],
         "tp": 8,
         "paths": {
-            "DEEPSEEK_V4_PRO_MODEL_PATH": f"{HF}/deepseek-ai/DeepSeek-V4-Pro",
+            "DEEPSEEK_V4_PRO_MODEL_PATH": "deepseek-ai/DeepSeek-V4-Pro",
             # the checkpoint the serving tests' servers take the DSpark draft from:
             # the target's has none (the `args` below serve no draft)
-            "DEEPSEEK_V4_PRO_DSPARK_MODEL_PATH": f"{HF}/deepseek-ai/DeepSeek-V4-Pro-DSpark",
+            "DEEPSEEK_V4_PRO_DSPARK_MODEL_PATH": "deepseek-ai/DeepSeek-V4-Pro-DSpark",
         },
         # SGLang's two-pool fp8 unified KV
         "model_env": "DEEPSEEK_V4_PRO_MODEL_PATH",
@@ -326,7 +288,7 @@ MODELS = {
         "packages": ["glm53"],
         "archs": ["GlmMoeDsaForCausalLM", "GlmMoeDsaForCausalLMNextN"],
         "tp": 8,
-        "paths": {"GLM_53_MODEL_PATH": f"{HF}/zai-org/GLM-5.3"},
+        "paths": {"GLM_53_MODEL_PATH": "zai-org/GLM-5.3"},
         "recipe": ("glm53_server", "ARGS"),
         "kernel_tests": ["test/kernels/test_glm53_kernels.py"],
         "e2e_tests": ["test/e2e/test_glm53_server.py"],
@@ -344,7 +306,7 @@ MODELS = {
         "archs": ["GlmMoeDsaForCausalLM", "GlmMoeDsaForCausalLMNextN"],
         "tp": 8,
         # GLM-5.3's recipe: the spec tells the checkpoints apart
-        "paths": {"GLM_53_MODEL_PATH": f"{HF}/amd/GLM-5.2-MXFP4"},
+        "paths": {"GLM_53_MODEL_PATH": "amd/GLM-5.2-MXFP4"},
         "recipe": ("glm53_server", "ARGS"),
         # test_glm53_kernels.py, its MXFP4 cases included, runs under glm53
         "kernel_tests": [],
@@ -359,15 +321,13 @@ MODELS = {
     },
     "glm53_mxfp4": {
         "name": "GLM-5.3 (MXFP4)",
-        # Not in the PR test: its checkpoint is not on the CI nodes, so a PR job
-        # only re-ran the unit tests. Its MXFP4 kernel cases run under glm53. Set
-        # back to True once the checkpoint is staged; a dispatch with
-        # models=glm53_mxfp4 still runs it.
+        # Not in the PR test: its MXFP4 kernel cases run under glm53. A dispatch
+        # with models=glm53_mxfp4 still runs it.
         "pr": False,
         "packages": ["glm53"],
         "archs": ["GlmMoeDsaForCausalLM", "GlmMoeDsaForCausalLMNextN"],
         "tp": 8,
-        "paths": {"GLM_53_MODEL_PATH": f"{HF}/amd/GLM-5.3-Quark-MXFP4-AttnFP8"},
+        "paths": {"GLM_53_MODEL_PATH": "amd/GLM-5.3-Quark-MXFP4-AttnFP8"},
         "recipe": ("glm53_server", "ARGS"),
         # test_glm53_kernels.py, its MXFP4 cases included, runs under glm53
         "kernel_tests": [],
@@ -385,7 +345,7 @@ MODELS = {
         "packages": ["glm53"],
         "archs": ["GlmMoeDsaForCausalLM", "GlmMoeDsaForCausalLMNextN"],
         "tp": 2,
-        "paths": {"GLM_53_MODEL_PATH": f"{HF}/amd/GLM-5.3-Quark-MXFP4-AttnFP8"},
+        "paths": {"GLM_53_MODEL_PATH": "amd/GLM-5.3-Quark-MXFP4-AttnFP8"},
         "recipe": ("glm53_server", "TP2_ARGS"),
         # test_glm53_kernels.py, its TP2 cases included, runs under glm53.
         "kernel_tests": [],
@@ -412,7 +372,7 @@ MODELS = {
             "Glm5NextForConditionalGenerationNextN",
         ],
         "tp": 4,
-        "paths": {"GLM_53_FLASH_MODEL_PATH": f"{HF}/amd/GLM-5.3-Flash-Quark-MXFP4"},
+        "paths": {"GLM_53_FLASH_MODEL_PATH": "amd/GLM-5.3-Flash-Quark-MXFP4"},
         "recipe": ("glm53_flash_server", "ARGS"),
         "kernel_tests": [
             "test/kernels/test_glm53_flash_kernels.py",
@@ -436,8 +396,8 @@ MODELS = {
         "archs": ["KimiK3ForConditionalGeneration", "DSparkDraftModel"],
         "tp": 8,
         "paths": {
-            "KIMI_K3_MODEL_PATH": f"{HF}/moonshotai/Kimi-K3",
-            "KIMI_K3_DSPARK_MODEL_PATH": f"{HF}/RadixArk/Kimi-K3-DSpark",
+            "KIMI_K3_MODEL_PATH": "moonshotai/Kimi-K3",
+            "KIMI_K3_DSPARK_MODEL_PATH": "RadixArk/Kimi-K3-DSpark",
         },
         "recipe": ("kimi_k3_server", "ARGS"),
         "kernel_tests": [
@@ -463,15 +423,15 @@ MODELS = {
         "name": "Kimi-K3 (Quark MXFP4, FP8 attention)",
         # K1 reads the FP8 in_proj only as SGLang's merged fused_qkvg_proj
         "blocked": "needs SGLang's merged Quark FP8 KDA in_proj (sgl-project/sglang#44362)",
-        # Not in the PR test: no checkpoint on the CI nodes and no kernel tests of its
-        # own (kimi_k3's run them), so a PR job would only re-run the unit tests.
+        # Not in the PR test: blocked, and no kernel tests of its own (kimi_k3's run
+        # them), so a PR job would only re-run the unit tests.
         "pr": False,
         "packages": ["kimi_k3", "kimi_k31"],
         "archs": ["KimiK3ForConditionalGeneration", "DSparkDraftModel"],
         "tp": 8,
         "paths": {
-            "KIMI_K3_QUARK_MODEL_PATH": f"{HF}/amd/Kimi-K3-Quark-MXFP4-AttnFP8",
-            "KIMI_K3_DSPARK_MODEL_PATH": f"{HF}/RadixArk/Kimi-K3-DSpark",
+            "KIMI_K3_QUARK_MODEL_PATH": "amd/Kimi-K3-Quark-MXFP4-AttnFP8",
+            "KIMI_K3_DSPARK_MODEL_PATH": "RadixArk/Kimi-K3-DSpark",
         },
         "recipe": ("kimi_k3_quark_server", "ARGS"),
         "kernel_tests": [],
@@ -490,8 +450,8 @@ MODELS = {
         "archs": ["KimiK31ForConditionalGeneration", "DFlash2DraftModel"],
         "tp": 8,
         "paths": {
-            "KIMI_K31_MODEL_PATH": f"{HF}/moonshotai/Kimi-K3.1-Pro",
-            "KIMI_K31_DFLASH_MODEL_PATH": f"{HF}/RadixArk/Kimi-K3.1-DFlash2",
+            "KIMI_K31_MODEL_PATH": "moonshotai/Kimi-K3.1-Pro",
+            "KIMI_K31_DFLASH_MODEL_PATH": "RadixArk/Kimi-K3.1-Dflash2-Preview",
         },
         "recipe": ("kimi_k31_server", "ARGS"),
         "kernel_tests": [
@@ -552,7 +512,7 @@ MODELS = {
         "packages": ["qwen35_a17b"],
         "archs": ["Qwen3_5MoeForConditionalGeneration", "Qwen3_5ForCausalLMMTP"],
         "tp": 4,
-        "paths": {"QWEN35_FP8_MODEL_PATH": f"{HF}/Qwen/Qwen3.5-397B-A17B-FP8"},
+        "paths": {"QWEN35_FP8_MODEL_PATH": "Qwen/Qwen3.5-397B-A17B-FP8"},
         # InferenceX MI355X FP8: EAGLE, 3 steps, top-1, 4 draft tokens; ARGS_CI
         # lifts its 9236-token context so the accuracy benchmarks fit
         "recipe": ("qwen35_a17b_fp8_mtp_server", "ARGS_CI"),
@@ -580,9 +540,7 @@ MODELS = {
         "packages": ["qwen38_a95b_mxfp4"],
         "archs": ["Qwen3_5MoeForCausalLM", "Qwen3_5ForCausalLMMTP"],
         "tp": 8,
-        "paths": {
-            "QWEN38_A95B_MXFP4_MODEL_PATH": f"{HF}/amd/Qwen3.8-2.4T-A95B-Quark-MXFP4"
-        },
+        "paths": {"QWEN38_A95B_MXFP4_MODEL_PATH": "amd/Qwen3.8-2.4T-A95B-Quark-MXFP4"},
         "recipe": ("qwen38_a95b_mxfp4_server", "ARGS"),
         "kernel_tests": ["test/kernels/test_qwen38_a95b_mxfp4_kernels.py"],
         "e2e_tests": ["test/e2e/test_qwen38_a95b_mxfp4_server.py"],
@@ -603,7 +561,7 @@ MODELS = {
         "archs": ["Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLMMTP"],
         "tp": 1,
         "paths": {
-            "QWEN38_FLASH_NEXT_MODEL_PATH": f"{HF}/amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8"
+            "QWEN38_FLASH_NEXT_MODEL_PATH": "amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8"
         },
         "recipe": ("qwen38_flash_next_server", "ARGS"),
         "kernel_tests": [
@@ -626,7 +584,7 @@ MODELS = {
         "packages": ["qwen4_35b_a3b", "qwen4_exp"],
         "archs": ["Qwen4ExpForConditionalGeneration", "Qwen4ExpForCausalLMMTP"],
         "tp": 1,
-        "paths": {"QWEN4_35B_A3B_MODEL_PATH": f"{HF}/Qwen/Qwen4-35B-A3B-1118"},
+        "paths": {"QWEN4_35B_A3B_MODEL_PATH": "Qwen/Qwen4-35B-A3B"},
         "recipe": ("qwen4_35b_a3b_mtp_server", "ARGS"),
         "kernel_tests": ["test/kernels/test_qwen4_35b_a3b_launches.py"],
         # no serving tests yet: the recipe's server runs the accuracy and speed
@@ -676,12 +634,12 @@ MODELS = {
 if __name__ == "__main__":
     import sys
 
-    # `python3 models.py paths MODEL`: the checkpoints a job mirrors, one a line
+    # `python3 models.py paths MODEL|all`: the checkpoints (Hugging Face repo IDs) of a
+    # model, or of every model, that the CI nodes can serve
     if len(sys.argv) == 3 and sys.argv[1] == "paths":
-        print("\n".join(MODELS.get(sys.argv[2], {}).get("paths", {}).values()))
-    # `python3 models.py checkpoints`: every supported checkpoint, one a line
-    elif sys.argv[1:] == ["checkpoints"]:
-        print("\n".join(CHECKPOINTS))
+        served = [m for k, m in MODELS.items() if sys.argv[2] in (k, "all")]
+        served = [m["paths"] for m in served if not m.get("blocked")]
+        print(*sorted({repo for paths in served for repo in paths.values()}))
     # `python3 models.py nightly|weekly [--models a,b] [--speed]`: the
     # run's matrix, as JSON: [{model, checks}], the checks comma-separated. Without
     # --models: `common`, the models marked ``nightly`` and, in the weekly run,
@@ -711,6 +669,5 @@ if __name__ == "__main__":
         print(json.dumps(matrix))
     else:
         sys.exit(
-            "usage: models.py paths MODEL | checkpoints"
-            " | nightly|weekly [--models a,b] [--speed]"
+            "usage: models.py paths MODEL|all | nightly|weekly [--models a,b] [--speed]"
         )

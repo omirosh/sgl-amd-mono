@@ -316,7 +316,7 @@ class Run:
         self.installed = None  # the checkout install() last installed
         self.install_failed = {}  # checkout -> why its install failed
         for k, v in self.m.get("paths", {}).items():
-            os.environ[k] = v
+            os.environ[k] = f"/hf-models/ready/{v}"  # slurm_job.sh downloaded it
 
     # -- plumbing -------------------------------------------------------------
 
@@ -473,9 +473,6 @@ class Run:
             return f"the launches cover {', '.join(self.m['gpus'])} only; CI nodes are {GPU}"
         if not self.m.get("paths") or not ("recipe" in self.m or "args" in self.m):
             return "no checkpoint or serving recipe on the CI nodes"
-        missing = [p for p in self.m["paths"].values() if not Path(p).exists()]
-        if missing:
-            return f"checkpoint not on the CI nodes: {', '.join(missing)}"
         return None
 
     def serve(self, side, mono=True):
@@ -677,7 +674,10 @@ class Run:
         for i, cmd in enumerate(self.m.get("microbench", [])):
             name = f"kernel-speed-{side}-{i}"
             rc = self.sh(cmd, name, cwd=src, timeout=3600)
-            tail = (self.logs / f"{name}.log").read_text(errors="replace")[-4000:]
+            log = (self.logs / f"{name}.log").read_text(errors="replace")
+            # nanobind's leak report at each rank's exit is longer than what is shown
+            leaks = r"(nanobind: (leaked|this is)| - (leaked|\.{3})) .*\n?|See \S+?leaks\.html\n?"
+            tail = re.sub(leaks, "", log)[-4000:]
             self.result["kernel_speed"].setdefault(side, []).append(
                 {"cmd": cmd, "rc": rc, "tail": tail}
             )
