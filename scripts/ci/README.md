@@ -278,11 +278,10 @@ holding both GPU runners for hours:
 `scope.py` maps a PR's changed files to models (`models.py`) and gives each its
 checks (the table above). The PR test runs every entry but those with
 `"pr": False`: a model InferenceX lists as deprecated (DeepSeek-V4-Pro, Kimi-K3),
-one InferenceX does not benchmark (Qwen3.8-2.4T-A95B), or one whose checkpoint is
-not on the CI nodes and that has no kernel tests of its own (GLM-5.3 MXFP4 TP8,
-Kimi-K3 Quark). Entries with kernel tests but no checkpoint on the nodes
-(Muse-Spark, MiniMax-M3.1-Flash, GLM-5.3 MXFP4 TP2) stay in; their server checks
-warn. A dispatch with
+one InferenceX does not benchmark (Qwen3.8-2.4T-A95B), or one whose kernel
+cases run under another entry (GLM-5.3 MXFP4 TP8, Kimi-K3 Quark). Entries with
+kernel tests but nothing to serve on the nodes (Muse-Spark, MiniMax-M3.1-Flash)
+stay in; their server checks warn. A dispatch with
 `models` still runs it, and the weekly run runs those it lists. Of the others:
 
 - a model whose own package code (`sgl_amd_mono/<pkg>/`) changed runs every check;
@@ -404,10 +403,9 @@ GPQA, AIME26 and MMMU-Pro have too few questions to gate on (GPQA gates only in 
 PR with `run-ci-extra`), so a score more than its `warn` margin below the off
 run's is a warning, as is a slowdown with the monokernels on.
 
-Warnings do not fail it: a model without a checkpoint on the CI nodes, a GPU the
-nodes do not have, a model whose SGLang support has not merged (`blocked`), a
-benchmark the CI cannot run yet, a model package without a `README.md` (Doc), or
-a model package `models.py` does not list yet (New model).
+Warnings do not fail it: a GPU the nodes do not have, a model whose SGLang support
+has not merged (`blocked`), a benchmark the CI cannot run yet, a model package without
+a `README.md` (Doc), or a model package `models.py` does not list yet (New model).
 Until the CI covers a check, the author runs it and gives the results in the PR,
 and the reviewer verifies them. OCRBench and LiveCodeBench are not in the CI yet
 (sgl-eval does not run them); SWE-bench Verified stays with the author.
@@ -446,25 +444,18 @@ and the reviewer verifies them. OCRBench and LiveCodeBench are not in the CI yet
   and runs `run_model.py` in it. The CI scripts come from the base branch; only
   the package and its tests come from the PR.
 - Image: the newest `rocm/sgl-dev:v*-rocm10-mi35x-YYYYMMDD`, unless the run pins one.
-- Checkpoints: under `$CI_MODEL_ROOT` on shared storage (`paths` in `models.py`).
-  Shared storage reads too slowly to load servers from, so a job first mirrors its
-  model's checkpoints to the node's local disk (once; again when the source's
-  config or index changes) and the container sees the mirror at the same paths.
-  `CI_STAGE_ONLY=1` makes a job only fill the mirror; for the model `all`
-  (`CI_STAGE_ONLY=1 slurm_launch.sh all ...`) it fills
-  it with every checkpoint the library supports (`CHECKPOINTS` in `models.py`). A
-  checkpoint kept elsewhere on the cluster is listed in the runner account's
-  `~/.sgl_amd_mono_ci/checkpoint_sources`, one `<path in models.py> <where it is>`
-  a line. A checkpoint on no shared storage has to be downloaded by hand straight
-  into each node's mirror (`$CI_NODE_SCRATCH/models/<path in models.py>`); the job
-  then uses it as it is (it has no source to re-check it against).
+- Checkpoints: Hugging Face repos (`paths` in `models.py`), on each node's local disk
+  (`$CI_NODE_SCRATCH/hf-models`). The weekly run downloads every model's to every
+  node; after adding a model, or for a new or wiped node, run
+  `gh workflow run nightly-amd.yml -f download=true`. A test job downloads what its
+  model still lacks, and fails if it cannot.
 - GPQA is a gated dataset: the job fills its cache with the token in
   `~/.sgl_amd_mono_ci/hf_token` on the runner account, before any PR code runs.
 
 ## Adding a model
 
 Add an entry to `MODELS` in `models.py`: its packages, the server (a recipe module
-under `test/e2e` and its argument list), the checkpoint paths on the CI nodes, its
+under `test/e2e` and its argument list), its checkpoints' Hugging Face repos, its
 kernel and server tests, timing scripts, accuracy benchmarks and concurrencies
 (`gate_concurrency`: the ones its launches cover). The top of `models.py` says
 which check each field feeds.

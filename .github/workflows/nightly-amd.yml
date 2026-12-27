@@ -29,6 +29,10 @@ on:
         description: "Add server-speed (main against the monokernel-off reference)"
         type: boolean
         default: false
+      download:
+        description: "Only download every model's checkpoints to each CI node (after adding a model, or for a new or wiped node)"
+        type: boolean
+        default: false
       image:
         description: "SGLang ROCm image (default: the newest rocm/sgl-dev v*-rocm10-mi35x-YYYYMMDD)"
         default: ""
@@ -91,8 +95,35 @@ jobs:
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "image: $IMAGE"
 
+  # Every model's checkpoints on every node, so that a test job does not wait for them
+  download:
+    needs: plan
+    if: inputs.download || needs.plan.outputs.mode == 'weekly'
+    name: download (${{ matrix.node }})
+    runs-on: [self-hosted, sgl-amd-mono-mi355x]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [crsuse2-m2m-v3-010, crsuse2-m2m-v3-022, crsuse2-m2m-v3-060, crsuse2-m2m-v3-123]
+    env:
+      CI_NODE: ${{ matrix.node }}
+      CI_IMAGE: ${{ needs.plan.outputs.image }}
+      CI_PR_SHA: ${{ needs.plan.outputs.sha }}
+      CI_BASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: harness
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - run: bash harness/scripts/ci/slurm_launch.sh all download
+
   test:
     needs: plan
+    if: ${{ !inputs.download }}
     # `nightly (<model>)` or `weekly (<model>)`, as the PR test's `test (<model>)`;
     # queue_status.py finds the scheduled nightly's jobs by the `nightly (` prefix.
     name: ${{ needs.plan.outputs.mode }} (${{ matrix.model }})
@@ -149,7 +180,7 @@ jobs:
 
   report:
     needs: [plan, test]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && !inputs.download
     runs-on: ubuntu-latest
     permissions:
       contents: read
