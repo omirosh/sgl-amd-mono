@@ -1,0 +1,30 @@
+{
+  "flydsl_kernel_outside_isa": {
+    "sgl_amd_mono/deepseek_v4/verify_meta/kernel.py": 1,
+    "sgl_amd_mono/minimax_m31/ffn.py": 1,
+    "sgl_amd_mono/muse_spark/tpx_fp8x.py": 2
+  },
+  "isa_isolation": {
+    "sgl_amd_mono/muse_spark/gfx1250/build_k2.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/build_k3.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/draft_attn.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/draft_attn_half.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/draft_layer.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/draft_mlp.py": 1,
+    "sgl_amd_mono/muse_spark/gfx1250/layer.py": 1,
+    "sgl_amd_mono/muse_spark/gfx950/config.py": 1
+  },
+  "missing_spdx": {
+    "sgl_amd_mono/kimi_k3/gfx950/stages/wfmt.py": 1
+  },
+  "non_empty_init": {
+    "sgl_amd_mono/deepseek_v4/gfx950/t1/__init__.py": 1,
+    "sgl_amd_mono/deepseek_v4/verify_meta/__init__.py": 1,
+    "sgl_amd_mono/deepseek_v41/gfx950/inject/__init__.py": 1,
+    "sgl_amd_mono/deepseek_v41/gfx950/markov/__init__.py": 1,
+    "sgl_amd_mono/deepseek_v41/glue/__init__.py": 1
+  },
+  "silent_broad_except": {
+    "sgl_amd_mono/deepseek_v4/layer_launch.py": 1
+  }
+}

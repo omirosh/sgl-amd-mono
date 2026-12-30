@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from sgl_amd_mono.common.plan import BLOCKS, THREADS, key_tuple
-from sgl_amd_mono.qwen4_35b_a3b import HF_CONFIG, INDEXER_CONFIG, LAYER_PATTERN
+from sgl_amd_mono.qwen4_35b_a3b.config import HF_CONFIG, INDEXER_CONFIG, LAYER_PATTERN
 from sgl_amd_mono.qwen4_35b_a3b.gfx950 import config as C
 from sgl_amd_mono.qwen4_35b_a3b.gfx950 import layout as LY
 from sgl_amd_mono.qwen4_35b_a3b.gfx950 import packing

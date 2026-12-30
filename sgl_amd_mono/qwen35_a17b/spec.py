@@ -8,24 +8,27 @@ under ``qwen35_a17b/mxfp4``.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 try:
-    from sglang.kernels.plugin_kernels.amd.spec import MonoSpec, Requirements
+    from sglang.kernels.plugin_kernels.amd.spec import (
+        BuildContext,
+        MonoSpec,
+        Requirements,
+    )
 except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
-    from sglang.srt.monokernels.spec import MonoSpec, Requirements
+    from sglang.srt.monokernels.spec import BuildContext, MonoSpec, Requirements
 
 from sgl_amd_mono.qwen35_a17b.config import is_block_fp8, quant_of
 from sgl_amd_mono.qwen35_a17b.fp8 import spec as fp8
 
-# The SGLang names this module reads (test/unit/test_contract.py pins them)
-SGLANG_READS = {
-    "kernels/plugin_kernels/amd/spec.py|srt/monokernels/spec.py": (
-        "MonoSpec",
-        "Requirements",
-    ),
-}
+if TYPE_CHECKING:
+    import torch
+
+    from sgl_amd_mono.common.sglang_types import ServerArgsView
 
 
-def _config_disable_reasons(cfg, hf_config) -> list[str]:
+def _config_disable_reasons(cfg: ServerArgsView | None, hf_config: Any) -> list[str]:
     if not is_block_fp8(hf_config):
         method = quant_of(hf_config).get("quant_method")
         return [
@@ -33,16 +36,18 @@ def _config_disable_reasons(cfg, hf_config) -> list[str]:
             f"quant_method {method!r} is not in this package (MXFP4 stays on its own path)"
         ]
     fp8._install_block_fp8_linear()
-    return fp8.SPEC.config_disable_reasons(cfg, hf_config)
+    return fp8._config_disable_reasons(cfg, hf_config)
 
 
-def _model_disable_reasons(model, hf_config, copies) -> list[str]:
+def _model_disable_reasons(
+    model: torch.nn.Module, hf_config: Any, copies: dict
+) -> list[str]:
     if not is_block_fp8(hf_config):
         return _config_disable_reasons(None, hf_config)
     return fp8.SPEC.model_disable_reasons(model, hf_config, copies)
 
 
-def _build(model, hf_config, ctx):
+def _build(model: torch.nn.Module, hf_config: Any, ctx: BuildContext):
     if not is_block_fp8(hf_config):
         method = quant_of(hf_config).get("quant_method")
         raise ValueError(

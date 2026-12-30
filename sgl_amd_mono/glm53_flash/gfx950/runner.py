@@ -8,14 +8,13 @@ holding its weights; the tail launch's op."""
 
 from __future__ import annotations
 
-import os
 from functools import partial
-from pathlib import Path
 from typing import Optional, Union
 
 import msgspec
 import torch
 
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.precompile import compile_only
 
 from .config import HC_MULT, HIDDEN, KPOOL, VOCAB
@@ -171,16 +170,6 @@ IDX_BT_GROUP = INDEX_BLOCK_POOLS * KPOOL // PAGE_TOKENS
 # the KDA launch arguments: the attention-side mHC and KDA weights, the state
 # and its indices and strides, the verify scratch and its strides
 KDA_ARGS = 21
-
-
-def ensure_writable_flydsl_cache() -> None:
-    """Point FlyDSL at a writable cache (aiter sets a read-only one)."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
 
 
 class FlashRuntime:

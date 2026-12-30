@@ -17,9 +17,9 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     from sglang.srt.monokernels import spec as registry
 
 import sgl_amd_mono
-from sgl_amd_mono.glm53_flash import HF_CONFIG, LINEAR_ATTN_CONFIG
 from sgl_amd_mono.glm53_flash import spec as flash
-from sgl_amd_mono.glm53_flash import state_dtypes
+from sgl_amd_mono.glm53_flash.config import HF_CONFIG, LINEAR_ATTN_CONFIG
+from sgl_amd_mono.glm53_flash.spec import state_dtypes
 
 # GLM-5.3-Flash's text-model layer structure (its config.json)
 TEXT = SimpleNamespace(

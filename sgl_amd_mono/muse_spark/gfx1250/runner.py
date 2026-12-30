@@ -25,11 +25,11 @@ from __future__ import annotations
 
 import os
 import struct
-from pathlib import Path
 
 import torch
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.peer import PeerBuffer
 from sgl_amd_mono.common.plan import BLOCKS
 from sgl_amd_mono.common.precompile import compile_only
@@ -152,16 +152,6 @@ def no_capture(what: str) -> None:
         raise RuntimeError(f"Muse Spark monokernels: {what} inside a graph capture")
 
 
-def _ensure_writable_flydsl_cache() -> None:
-    """Point FlyDSL at a writable cache (aiter sets a read-only one)."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
-
-
 def _f32_bits(value: float) -> int:
     return struct.unpack("i", struct.pack("f", value))[0]
 
@@ -213,7 +203,7 @@ class MuseMonoRunner:
             sym_init,
         )
 
-        _ensure_writable_flydsl_cache()
+        ensure_writable_flydsl_cache()
         assert len(views) == len(modules) == len(boundaries) <= LAYER_SLOTS
         self.views, self.modules, self.boundaries = (
             list(views),

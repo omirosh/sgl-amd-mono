@@ -72,7 +72,8 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.deepseek_v41 import CANDIDATES, HF_CONFIG, fused
+from sgl_amd_mono.deepseek_v41 import fused
+from sgl_amd_mono.deepseek_v41.config import CANDIDATES, HF_CONFIG
 
 MAX_ROWS = 48  # the rows a launch takes at most (``layer.MAX_TOKENS``)
 

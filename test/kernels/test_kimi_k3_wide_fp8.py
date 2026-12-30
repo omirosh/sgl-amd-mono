@@ -220,6 +220,7 @@ def _tp8_worker():
     for L, R, ring, state_bf16 in [
         (5, 2, True, True),
         (6, 2, True, True),
+        (6, 4, True, True),
         (5, 2, False, True),
         (5, 2, False, False),
     ]:
@@ -447,7 +448,7 @@ def _tp8_worker():
     H, SL, KO, LAT, SI, E, NF = 7168, 896, 1536, 3584, 768, 896, 2096
     cols = slice(rank * SL, (rank + 1) * SL)
     col0 = 2 * cols.start
-    for m, L in ((12, 6), (64, 8), (288, 6), (480, 8)):
+    for m, L in ((12, 6), (24, 6), (64, 8), (288, 6), (480, 8)):
         cfg = lay.LayerCfg(
             *(Gemm(*(int(v) for v in c.split(":"))) for c in wide.cfg_rows(m, L))
         )
@@ -640,9 +641,10 @@ class TestKimiK3WideFp8Tp8(unittest.TestCase):
             )
         self.assertIn("TP8 PASS L=5 R=2 ring=True state_bf16=True", res.stdout)
         self.assertIn("TP8 PASS L=6 R=2 ring=True state_bf16=True", res.stdout)
+        self.assertIn("TP8 PASS L=6 R=4 ring=True state_bf16=True", res.stdout)
         self.assertIn("TP8 PASS L=5 R=2 ring=False state_bf16=True", res.stdout)
         self.assertIn("TP8 PASS L=5 R=2 ring=False state_bf16=False", res.stdout)
-        for m, L in ((12, 6), (64, 8), (288, 6), (480, 8)):
+        for m, L in ((12, 6), (24, 6), (64, 8), (288, 6), (480, 8)):
             self.assertIn(f"TP8 PASS dsa_post FP8+aux16 m={m} L={L}", res.stdout)
 
 

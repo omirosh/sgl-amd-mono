@@ -73,7 +73,7 @@ import os
 
 import torch
 
-from sgl_amd_mono.muse_spark.muse_tlx import DEFAULT_RETRIES
+from sgl_amd_mono.muse_spark.muse_tlx.config import DEFAULT_RETRIES
 from sgl_amd_mono.muse_spark.muse_tlx.setup import setup_phase
 
 logger = logging.getLogger(__name__)

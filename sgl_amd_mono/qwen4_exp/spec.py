@@ -13,37 +13,36 @@ are checked in ``config_disable_reasons`` as SGLang checks a spec's.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, Any
 
 try:
-    from sglang.kernels.plugin_kernels.amd.spec import MonoSpec, Requirements
+    from sglang.kernels.plugin_kernels.amd.spec import (
+        BuildContext,
+        MonoSpec,
+        Requirements,
+    )
 except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
-    from sglang.srt.monokernels.spec import MonoSpec, Requirements
+    from sglang.srt.monokernels.spec import BuildContext, MonoSpec, Requirements
 
 from sgl_amd_mono.qwen4_35b_a3b import spec as a3b
 from sgl_amd_mono.qwen38_flash_next import spec as q38
 
+if TYPE_CHECKING:
+    import torch
+
+    from sgl_amd_mono.common.sglang_types import ServerArgsView
+
 logger = logging.getLogger(__name__)
 
-# The SGLang names this module reads (test/unit/test_contract.py pins them)
-SGLANG_READS = {
-    "kernels/plugin_kernels/amd/spec.py|srt/monokernels/spec.py": (
-        "MonoSpec",
-        "Requirements",
-    ),
-    "srt/kernel_plugins/amd/binding.py|srt/monokernels/guards.py": ("features_in_use",),
-    "srt/arg_groups/model_override_base.py|srt/arg_groups/overrides.py": (
-        "attention_backends_of",
-    ),
-    "srt/environ.py": ("envs",),
-}
 
-
-def model_spec(hf_config):
+def model_spec(hf_config: Any):
     """The spec module that serves a Qwen4-Exp checkpoint."""
     return a3b if a3b.is_35b_a3b(hf_config) else q38
 
 
-def _requirement_reasons(spec: MonoSpec, cfg, hf_config) -> list[str]:
+def _requirement_reasons(
+    spec: MonoSpec, cfg: ServerArgsView, hf_config: Any
+) -> list[str]:
     """``spec``'s requirements and features, as SGLang's monokernel guard checks them
     (``monokernel_disable_reasons``); dtype and TP are checked against this spec's."""
     from sglang.srt.environ import envs
@@ -53,7 +52,9 @@ def _requirement_reasons(spec: MonoSpec, cfg, hf_config) -> list[str]:
         from sglang.srt.kernel_plugins.amd.binding import features_in_use
     except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
         from sglang.srt.arg_groups.overrides import attention_backends_of
-        from sglang.srt.monokernels.guards import features_in_use
+        from sglang.srt.monokernels.guards import (  # ty: ignore[import-not-found]
+            features_in_use,
+        )
 
     req = spec.requires
     reasons = [
@@ -80,7 +81,7 @@ def _requirement_reasons(spec: MonoSpec, cfg, hf_config) -> list[str]:
     return reasons
 
 
-def _config_disable_reasons(cfg, hf_config) -> list[str]:
+def _config_disable_reasons(cfg: ServerArgsView, hf_config: Any) -> list[str]:
     spec = model_spec(hf_config).SPEC
     reasons = _requirement_reasons(spec, cfg, hf_config)
     if spec.config_disable_reasons is not None:
@@ -88,11 +89,13 @@ def _config_disable_reasons(cfg, hf_config) -> list[str]:
     return reasons
 
 
-def _model_disable_reasons(model, hf_config, copies) -> list[str]:
+def _model_disable_reasons(
+    model: torch.nn.Module, hf_config: Any, copies: dict
+) -> list[str]:
     return model_spec(hf_config).SPEC.model_disable_reasons(model, hf_config, copies)
 
 
-def _build(model, hf_config, ctx):
+def _build(model: torch.nn.Module, hf_config: Any, ctx: BuildContext):
     spec = model_spec(hf_config).SPEC
     # SGLang logs the routed steps under the family's name
     logger.info("monokernel %s: %s serves this checkpoint", SPEC.name, spec.name)

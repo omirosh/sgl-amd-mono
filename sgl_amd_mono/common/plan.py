@@ -105,8 +105,10 @@ def _module_file(name: str):
     """The source file of module ``name`` in a traced package, found on disk without
     importing anything; None for an attribute, or for a package not imported."""
     root = next((p for p in _TRACED if name == p or name.startswith(f"{p}.")), None)
-    init = getattr(sys.modules.get(root or ""), "__file__", None)
-    if init is None:  # not traced, or no aiter (nothing compiles)
+    if root is None:
+        return None
+    init = getattr(sys.modules.get(root), "__file__", None)
+    if init is None:  # no aiter (nothing compiles)
         return None
     base = Path(init).parent.joinpath(*name.split(".")[root.count(".") + 1 :])
     files = (base / "__init__.py", base.with_suffix(".py"))

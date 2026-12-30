@@ -27,7 +27,7 @@ import triton
 import triton.language as tl
 import triton.language.extra.tlx as tlx
 
-from sgl_amd_mono.muse_spark.muse_tlx import DEFAULT_RETRIES
+from sgl_amd_mono.muse_spark.muse_tlx.config import DEFAULT_RETRIES
 
 from . import schedule
 from ._tlx import aggregate, asm_in_layout, asm_multi, asm_void, barrier, lanes, utlx, where_in_layout

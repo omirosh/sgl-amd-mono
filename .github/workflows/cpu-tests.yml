@@ -101,12 +101,20 @@ jobs:
         run: |
           python -m pip install -q uv
           uv pip install --system -q torch --index-url https://download.pytorch.org/whl/cpu
-          uv pip install --system -q pytest requests msgspec setuptools setuptools-rust setuptools-scm wheel "flydsl==0.4.2"
+          uv pip install --system -q pytest requests msgspec setuptools setuptools-rust setuptools-scm wheel "flydsl==0.6.0" "ty>=1.5.0,<2"
           uv pip install --system -q --no-build-isolation --prerelease allow ./sglang/python
           uv pip uninstall --system flashinfer-python flashinfer-cubin flashinfer-jit-cache nvidia-cutlass-dsl || true
           uv pip install --system -q --no-deps --reinstall torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-          uv pip list --system 2>/dev/null | grep -iE "^(torch|torchvision|torchaudio|flydsl|sglang|sgl-kernel|triton|transformers) " || true
+          uv pip list --system 2>/dev/null | grep -iE "^(torch|torchvision|torchaudio|flydsl|sglang|sgl-kernel|triton|transformers|ty) " || true
           echo "SGLANG_SHA=$(git -C sglang rev-parse --short=10 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Type-check typed SGLang contracts (ty)
+        run: |
+          if grep -q '^\[tool\.ty' pr/pyproject.toml; then
+            ty check --project pr --python "$(which python3)" --extra-search-path sglang/python
+          else
+            echo "::notice::pr/pyproject.toml predates [tool.ty]; skipping ty check until rebased"
+          fi
 
       - name: Run test/unit
         shell: bash

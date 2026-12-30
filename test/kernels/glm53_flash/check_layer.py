@@ -10,6 +10,7 @@ weights equals the row-major one bitwise; ``--check-routing``: the top-8 equals
 SGLang's on keys that tie in bf16; ``--check-keys``: rows past 2048 tokens attend to
 the selected pools (the 512 best of a torch scoring) and then their tail, as SGLang's
 kpool top-k selects;
+``--check-lag``: ``FlashBuild.lag_reads`` 1 equals the normal launch, 2 does not;
 ``--check-dense``: the dense MLP's output against an f32 MLP on the launch's own FFN
 input; ``--check-embed``: the launch from the tokens equals the dense launch on the
 gathered embedding rows, and writes the spec's step tables (``--step-rows``: the
@@ -972,7 +973,7 @@ def off_top_pools(ref, ids):
 KINDS = ("ffn", "kda", "dsa", "dense", "embed", "head")
 
 
-def build(args, kind, rank, tp, group, device, layers=1, shuffled=False):
+def build(args, kind, rank, tp, group, device, layers=1, shuffled=False, lag=0):
     """A runtime of ``kind`` at ``args.rows`` rows, ``layers`` launches a step: each
     layer's op and its launch arguments (its own state or caches), the tensors those
     launches write, and the step's input. An ``embed`` step has ``args.step_rows``
@@ -1004,6 +1005,7 @@ def build(args, kind, rank, tp, group, device, layers=1, shuffled=False):
         grouped=args.rows >= GROUPED_FROM and not dense and kind != "head",
         expert_fp8=args.fp8_experts and not dense and kind != "head",
         kv_fp8=args.fp8_kv and dsa,
+        lag_reads=lag,
         stop=False,
     )
     rt = FlashRuntime(key, rank, group, device)
@@ -1695,6 +1697,47 @@ def check_state_bf16(args, rank, tp, group, device) -> bool:
     return ok
 
 
+def check_lag(args, rank, tp, group, device) -> bool:
+    """Late reads change nothing bitwise, unless their barrier is left out too."""
+    from sgl_amd_mono.common import guard
+    from sgl_amd_mono.glm53_flash.gfx950.config import KPOOL, TOPK_POOLS, TOPK_TOKENS
+    from sgl_amd_mono.glm53_flash.gfx950.layout import SEL_STRIDE
+
+    got = []
+    for lag in (0, 1, 2):
+        rt, launches, held, ins = build(
+            args, args.kind, rank, tp, group, device, lag=lag
+        )
+        out = run_step(args.kind, launches, ins)
+        torch.cuda.synchronize()
+        words = {f"output {i}": t.clone() for i, t in enumerate(out)}
+        words |= {f"cache {i}": t.clone() for i, t in enumerate(held)}
+        if args.kind == "dsa":
+            sel = rt.scratch[rt.sc["tok_sel"] :].view(torch.int32)
+            for r, n in enumerate(int(v) for v in args.lens.split(",")):
+                if n // KPOOL > TOPK_POOLS:
+                    m = TOPK_TOKENS + n % KPOOL
+                    row = sel[2 * r * SEL_STRIDE :][: 2 * m : 2]
+                    words[f"row {r}'s selected tokens"] = row.clone()
+        errors = rt.epoch[guard.ERR_DEADLINE : guard.ERR_FAULT + 1].tolist()
+        got.append((words, errors))
+        rt.close()
+    diffs = [
+        [n for n, t in got[0][0].items() if not torch.equal(t, words[n])]
+        for words, _ in got
+    ]
+    # the ranks sum each other's rows, so every rank sees a race of any of them
+    same = not diffs[1] and not any(got[0][1] + got[1][1])
+    caught = bool(diffs[2] or any(got[2][1]))
+    print(
+        f"rank {rank}: a lagging wave leaves the {args.kind} launch unchanged {same} "
+        f"{diffs[1]}; without the barrier it does not {caught} {diffs[2]}, error "
+        f"words {[e for _, e in got]}",
+        flush=True,
+    )
+    return same and caught
+
+
 def _changed_rows(before: torch.Tensor, after: torch.Tensor) -> set:
     d = (before != after).reshape(before.shape[0], -1).any(1)
     return set(d.nonzero().flatten().tolist())
@@ -1761,6 +1804,7 @@ def main() -> int:
         action="store_true",
         help="with --check-keys: the pool select on slices equals the one-CTA one",
     )
+    ap.add_argument("--check-lag", action="store_true")
     ap.add_argument("--check-dense", action="store_true")
     ap.add_argument(
         "--fp8-experts",
@@ -1808,6 +1852,7 @@ def main() -> int:
         (args.compare_shuffled, compare_shuffled),
         (args.check_routing, check_routing),
         (args.check_keys, check_keys),
+        (args.check_lag, check_lag),
         (args.check_dense, check_dense),
         (args.check_kv_fp8, check_kv_fp8),
         (args.check_moe, check_moe),

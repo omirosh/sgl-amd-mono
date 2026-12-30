@@ -19,9 +19,9 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     from sglang.srt.monokernels.guards import covered_capture_sizes
 
 import sgl_amd_mono
-from sgl_amd_mono.muse_spark import HF_CONFIG
 from sgl_amd_mono.muse_spark import spec as muse
 from sgl_amd_mono.muse_spark import weights as muse_weights
+from sgl_amd_mono.muse_spark.config import HF_CONFIG
 from sgl_amd_mono.muse_spark.gfx950.config import (
     EXPERTS,
     GATE_TEMPERATURE,

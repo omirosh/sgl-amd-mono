@@ -349,6 +349,8 @@ class FlashBuild(msgspec.Struct, frozen=True):
     # past ISEL_ONE_POOLS pools, else on one CTA; both select the same pools in the
     # same order
     select_ctas: bool = True
+    # tests: 1 delays the reads that a barrier guards, 2 also leaves that barrier out
+    lag_reads: int = 0
     # the routed and shared experts as FP8 E4M3 in AITER's (16, 16) preshuffled
     # layout with f32 128 x 128 block scales, else MXFP4 (AITER's A4W4 layout)
     expert_fp8: bool = False
@@ -433,6 +435,8 @@ def build_flash_kernel(key: FlashBuild):
         }
         if VERIFY:
             extra["v"] = VL
+        if key.lag_reads:
+            extra["z"] = key.lag_reads
         name = kernel_symbol(
             "glm53_flash_layer",
             s=S,
@@ -728,6 +732,12 @@ def build_flash_kernel(key: FlashBuild):
 
         def sigmoid(a):
             return div(fx.Float32(1.0), 1.0 + _exp(-a))
+
+        def lag():
+            n = fx.Int32(0)
+            while n < 32:
+                rocdl.s_sleep(127)
+                n = n + 1
 
         def lds_ld(ptr, i):
             return fx.ptr_load(ptr + i)
@@ -3584,7 +3594,7 @@ def build_flash_kernel(key: FlashBuild):
                 gpu.barrier()
                 return excl, tots
 
-            def select_digit(shift, prefix, remain):
+            def select_digit(shift, prefix, remain, last):
                 digit = 255 - fx.min(tid, 255)
                 cnt = (tid < 256).select(lds_ld(keys, digit), fx.Int32(0))
                 inclusive = fx.coop.warp_inclusive_scan(
@@ -3606,6 +3616,9 @@ def build_flash_kernel(key: FlashBuild):
                     lds_st(keys, 256, fx.Int32(prefix | (fx.Uint32(digit) << shift)))
                     lds_st(keys, 257, remain - above)
                 gpu.barrier()
+                if const_expr(key.lag_reads and last):
+                    if wave == WAVES - 1:
+                        lag()
                 return fx.Uint32(lds_ld(keys, 256)), lds_ld(keys, 257)
 
             def store_tokens(take, s, slot, pool):
@@ -3701,7 +3714,12 @@ def build_flash_kernel(key: FlashBuild):
                                 tot = tot + lds_ld(part, g * 256 + tid)
                             lds_st(keys, tid, tot)
                         gpu.barrier()
-                        prefix, remain = select_digit(shift, prefix, remain)
+                        prefix, remain = select_digit(
+                            shift, prefix, remain, lv == ISEL_DIGITS - 1
+                        )
+                    if const_expr(key.lag_reads < 2):
+                        # every wave has read keys 256 and 257 before block_scan writes
+                        gpu.barrier()
                     T = prefix
                     above20 = [v & ((k >> 20) > (T >> 20)) for v, k in zip(valid, kk)]
                     above8 = [v & ((k >> 8) > (T >> 8)) for v, k in zip(valid, kk)]
@@ -5553,12 +5571,18 @@ def build_flash_kernel(key: FlashBuild):
                 for z in range_constexpr(len(cur)):
                     accs[cur[z][0]] = mma_units(accs[cur[z][0]], [cur[z][1]])
                 cur = nxt
+            if const_expr(N_UG > G and key.lag_reads < 2):
+                # wave 0 has summed the last round's ug_red
+                gpu.barrier()
             for rgi in range_constexpr(UG_RG):
                 fx.ptr_store(
                     fx.Vector.from_elements(accs[rgi], fx.Float32),
                     ug_red + ((rgi * WAVES + wave) * 64 + lane) * 4,
                 )
             gpu.barrier()
+            if const_expr(key.lag_reads and N_UG > G):
+                if (wave == 0) & (t < G):
+                    lag()
             # 16 threads a row: the gate and up sums of 2 of its 32 values, then mid
             if tid < UG_HALF * 16:
                 i = tid // 16

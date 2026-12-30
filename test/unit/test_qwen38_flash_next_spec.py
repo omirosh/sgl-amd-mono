@@ -26,14 +26,14 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
 import sgl_amd_mono
 from sgl_amd_mono.common.plan import key_tuple
 from sgl_amd_mono.qwen4_exp import spec as family
-from sgl_amd_mono.qwen38_flash_next import (
+from sgl_amd_mono.qwen38_flash_next import draft as mtp
+from sgl_amd_mono.qwen38_flash_next import spec as q38
+from sgl_amd_mono.qwen38_flash_next.config import (
     HF_CONFIG,
     INDEXER_CONFIG,
     LAYER_PATTERN,
     MAX_CTX,
 )
-from sgl_amd_mono.qwen38_flash_next import draft as mtp
-from sgl_amd_mono.qwen38_flash_next import spec as q38
 from sgl_amd_mono.qwen38_flash_next.gfx950 import layout as LY
 from sgl_amd_mono.qwen38_flash_next.gfx950 import weights
 from sgl_amd_mono.qwen38_flash_next.gfx950.config import ConvStrides, MonoBuild

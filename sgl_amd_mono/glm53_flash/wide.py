@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import torch
 
-from sgl_amd_mono.glm53_flash import HF_CONFIG, LINEAR_ATTN_CONFIG
+from sgl_amd_mono.glm53_flash.config import HF_CONFIG, LINEAR_ATTN_CONFIG
 
 # the widths a narrow launch runs: wider steps are the wide launch's
 NARROW = 16

@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ergo TP/EP on gfx950. SGLang owns attention, cache placement and logits."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from sglang.kernels.plugin_kernels.amd.spec import (
+    BuildContext,
     DeviceLimits,
     Feature,
     MonoSpec,
@@ -12,18 +17,10 @@ from sglang.kernels.plugin_kernels.amd.spec import (
 
 from .gfx950 import layout as L
 
+if TYPE_CHECKING:
+    from sgl_amd_mono.common.sglang_types import ServerArgsView
+
 SGLANG_READS = {
-    "kernels/plugin_kernels/amd/spec.py": (
-        "DeviceLimits",
-        "Feature",
-        "MonoSpec",
-        "Numerics",
-        "NumericsKind",
-        "Requirements",
-        "SPECULATIVE_DECODING",
-        "EXPERT_PARALLEL",
-        "TOLERANCE",
-    ),
     "srt/models/ergo.py": (
         "ErgoForCausalLM",
         "ErgoMoEFeedForward",
@@ -67,7 +64,7 @@ HF_CONFIG = dict(
 )
 
 
-def _config(cfg, hf_config):
+def _config(cfg: ServerArgsView, hf_config: Any) -> list[str]:
     reasons = []
     if cfg.tp_size != cfg.ep_size or cfg.shared_experts_tp_size != cfg.tp_size:
         reasons.append(
@@ -94,7 +91,7 @@ def _dense_scale(tensor, dtype, local, rows, cols):
     )
 
 
-def _model(model, hf_config, copies):
+def _model(model: Any, hf_config: Any, copies: dict) -> list[str]:
     import torch
 
     m = model.model
@@ -142,7 +139,7 @@ def _model(model, hf_config, copies):
     return []
 
 
-def _build(model, hf_config, ctx):
+def _build(model: Any, hf_config: Any, ctx: BuildContext):
     from .gfx950.runner import ErgoRunner
 
     return ErgoRunner(model, ctx)

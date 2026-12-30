@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import os
 import struct
-from pathlib import Path
 
 import msgspec
 import torch
 from aiter.ops.flydsl.kernels.tensor_shim import _run_compiled
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.plan import BLOCKS
 from sgl_amd_mono.common.precompile import compile_only
 
@@ -53,16 +53,6 @@ RECORD = DATA + 8  # a token's KV record: 576 B of data, then 8 B of scales
 _LOG2E = 1.4426950408889634
 # a wait's deadline until the framework sets one from its watchdog timeout
 DEFAULT_DEADLINE_S = 60.0
-
-
-def _ensure_writable_flydsl_cache() -> None:
-    """Point FlyDSL at a writable cache (aiter sets a read-only one)."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
 
 
 def _check_tensors(owner, tag: str, want: dict) -> None:
@@ -275,7 +265,7 @@ class DSV41MonoRunner:
         swa_width: int = WINDOW,
         shuffled: bool = False,
     ):
-        _ensure_writable_flydsl_cache()
+        ensure_writable_flydsl_cache()
         from sgl_amd_mono.common.peer import PeerBuffer
 
         self.tp, self.rank = tp, rank
