@@ -38,7 +38,7 @@ if (
 from aiter.utility.fp4_utils import mxfp4_to_f32  # noqa: E402
 
 from sgl_amd_mono.common import guard  # noqa: E402
-from sgl_amd_mono.qwen38_flash_next import FP8_MAX_R  # noqa: E402
+from sgl_amd_mono.qwen38_flash_next.config import FP8_MAX_R  # noqa: E402
 from sgl_amd_mono.qwen38_flash_next.gfx950 import layout as LY  # noqa: E402
 from sgl_amd_mono.qwen38_flash_next.gfx950 import packing  # noqa: E402
 from sgl_amd_mono.qwen38_flash_next.gfx950 import weights as W  # noqa: E402
@@ -211,10 +211,11 @@ def embedding() -> torch.Tensor:
 
 
 def _compile(key) -> None:
+    from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
     from sgl_amd_mono.common.precompile import compile_only
-    from sgl_amd_mono.qwen38_flash_next.gfx950 import kernel, runner
+    from sgl_amd_mono.qwen38_flash_next.gfx950 import kernel
 
-    runner.ensure_writable_flydsl_cache()
+    ensure_writable_flydsl_cache()
     compile_only(kernel.build_qwen38_flash_next_kernel(key))
 
 

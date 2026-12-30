@@ -16,11 +16,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["_metrics", "log_check"]
 
-# The SGLang names this module reads (test/unit/test_contract.py pins them)
-SGLANG_READS = {
-    "srt/runtime_context.py": ("get_parallel",),
-}
-
 
 def log_check(layer: int, kind: str, rows: int, values: dict[str, float]) -> None:
     from sglang.srt.runtime_context import get_parallel

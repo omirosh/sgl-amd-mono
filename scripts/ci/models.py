@@ -63,7 +63,8 @@ def checks_for(
 ):
     """The checks a job runs, in order. ``run``: pr, nightly or weekly. ``speed``
     and ``accuracy`` add server-speed and server-accuracy in a PR; the nightly has
-    server-accuracy (GSM8K), the weekly run both.
+    server-accuracy (GSM8K) and one-sided server-speed (main against the cached
+    monokernel-off reference), and the weekly run runs every benchmark on and off.
     The nightly and weekly start with the sgl-amd-mono baked into the SGLang image."""
     main = run != "pr"
     if model == "common":
@@ -79,13 +80,19 @@ def checks_for(
     ]
     if accuracy or main:
         checks.append("server-accuracy")
-    if speed or run == "weekly":
+    if speed or main:
         checks.append("server-speed")
     return checks
 
 
-# Paths whose change runs every model.
+# Paths whose change triggers the canary gate (or every model with `run-ci-all`).
 SHARED_PATHS = ("sgl_amd_mono/common/", "sgl_amd_mono/__init__.py", "pyproject.toml")
+
+# Representative models gated on SHARED_PATHS or >MAX_PACKAGES_MEASURED refactors
+# (instead of fanning out to all 12 PR models on four MI355X nodes): both are
+# nightly models whose checkpoints are cached on every CI node, together covering
+# TP4 + TP8, DSpark verify + MTP/DSA decode, and 11/12 modules under common/.
+CANARY_MODELS = ("deepseek_v41", "glm53")
 
 # A PR whose code changes in more model packages (sgl_amd_mono/<pkg>/) than this (a refactor or an
 # API move across packages) runs them as a shared-code change does: server-speed,
@@ -165,6 +172,9 @@ ALPHA = 0.05
 ITL_LOSS = 0.03
 PERF_LOSS = 0.05
 GAIN_TYPES = ("Perf", "Feat")
+# PR title types that run 2-sided server-speed by default (others opt in with
+# the `run-ci-perf` label or workflow_dispatch `speed=true`).
+SPEED_TYPES = ("Perf",)
 
 MODELS = {
     "ergo": {

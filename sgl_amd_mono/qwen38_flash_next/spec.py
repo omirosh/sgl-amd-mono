@@ -57,7 +57,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.qwen38_flash_next import (
+from sgl_amd_mono.qwen38_flash_next.config import (
     FP8_MAX_R,
     HF_CONFIG,
     INDEXER_CONFIG,

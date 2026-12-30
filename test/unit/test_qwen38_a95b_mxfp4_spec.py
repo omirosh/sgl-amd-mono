@@ -14,8 +14,8 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     from sglang.srt.monokernels import spec as registry
 
 import sgl_amd_mono
-from sgl_amd_mono.qwen38_a95b_mxfp4 import HF_CONFIG
 from sgl_amd_mono.qwen38_a95b_mxfp4 import spec as qwen
+from sgl_amd_mono.qwen38_a95b_mxfp4.config import HF_CONFIG
 
 try:
     from sglang.srt.models.qwen2_moe import Qwen2MoeSparseMoeBlock

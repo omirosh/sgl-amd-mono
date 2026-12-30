@@ -55,7 +55,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.qwen4_35b_a3b import (
+from sgl_amd_mono.qwen4_35b_a3b.config import (
     HF_CONFIG,
     INDEXER_CONFIG,
     LAYER_PATTERN,

@@ -22,6 +22,7 @@ from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr.typing import Int64, T
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.ops import CM_DEV, load_ptr64, rsrc
 from sgl_amd_mono.common.plan import THREADS, kernel_sources, key_tuple
 from sgl_amd_mono.common.precompile import compile_only
@@ -32,15 +33,6 @@ SOURCES = kernel_sources(__name__)
 # The barrier does no work past the handshake, so one CTA is enough. Every extra
 # CTA only adds threads that poll the same uncached peer tags and slow the wait.
 GRID = int(os.environ.get("SGLANG_AMD_MONO_BARRIER_GRID", 1))
-
-
-def _ensure_cache() -> None:
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = os.path.expanduser("~/.flydsl/cache")
-    os.makedirs(path, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = path
 
 
 def build_barrier(kind: int, rank: int, fault, tp: int = TP):
@@ -59,7 +51,7 @@ def build_barrier(kind: int, rank: int, fault, tp: int = TP):
         },
         SOURCES,
     )
-    _ensure_cache()
+    ensure_writable_flydsl_cache()
 
     @flyc.kernel(
         name=f"qwen35_fp8_phase_{kind}_r{rank}_tp{tp}", known_block_size=[THREADS, 1, 1]

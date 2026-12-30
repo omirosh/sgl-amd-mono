@@ -10,10 +10,10 @@ import pytest
 import torch
 
 import sgl_amd_mono
-from sgl_amd_mono.glm53_flash import HF_CONFIG, LINEAR_ATTN_CONFIG
 from sgl_amd_mono.glm53_flash import spec as flash
 from sgl_amd_mono.glm53_flash import wide
 from sgl_amd_mono.glm53_flash import wide_spec as ws
+from sgl_amd_mono.glm53_flash.config import HF_CONFIG, LINEAR_ATTN_CONFIG
 
 TEXT = SimpleNamespace(**HF_CONFIG, linear_attn_config=dict(LINEAR_ATTN_CONFIG))
 FLASH = SimpleNamespace(text_config=TEXT)

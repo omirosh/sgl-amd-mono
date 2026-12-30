@@ -5,13 +5,12 @@ shared epoch word per row count of one TP rank."""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import Any
 
 import torch
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 
 from .ffn import (
     ATTN_K,
@@ -29,16 +28,6 @@ from .ffn import (
 
 # every wait's deadline until the spec sets SGLang's (BuildContext.deadline_s)
 DEFAULT_DEADLINE_S = 60.0
-
-
-def _writable_flydsl_cache() -> None:
-    """AITER points FlyDSL at its bundled read-only cache."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
 
 
 class FfnRunner:
@@ -61,7 +50,7 @@ class FfnRunner:
         epoch: torch.Tensor | None = None,
         **build,
     ) -> None:
-        _writable_flydsl_cache()
+        ensure_writable_flydsl_cache()
         self.tp, self.rank, self.sym, self.peers = tp, rank, sym, peers
         self.widths = widths
         fault = guard.fault_injection(rank)

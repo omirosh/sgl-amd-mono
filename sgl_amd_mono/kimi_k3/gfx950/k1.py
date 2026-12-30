@@ -51,7 +51,7 @@ import torch
 import triton
 import triton.language as tl
 
-from sgl_amd_mono.kimi_k3 import MAX_BLOCKS, MAX_ROWS
+from sgl_amd_mono.kimi_k3.config import MAX_BLOCKS, MAX_ROWS
 from sgl_amd_mono.kimi_k3.gfx950.stages.dims import HIDDEN
 
 logger = logging.getLogger(__name__)

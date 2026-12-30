@@ -11,12 +11,8 @@ import importlib.util
 
 import torch
 
-from sgl_amd_mono.glm53_flash import (
-    checkpoint_reasons,
-    state_dtypes,
-    state_reasons,
-    wide,
-)
+from sgl_amd_mono.glm53_flash import wide
+from sgl_amd_mono.glm53_flash.config import checkpoint_reasons
 
 # The SGLang names this module reads (test/unit/test_contract.py pins them)
 SGLANG_READS = {
@@ -33,6 +29,8 @@ SGLANG_READS = {
 
 
 def config_disable_reasons(cfg, hf_config) -> list[str]:
+    from sgl_amd_mono.glm53_flash.spec import state_dtypes, state_reasons
+
     reasons = checkpoint_reasons(hf_config) + state_reasons(state_dtypes())
     # the target's verify steps of the NextN draft (NEXTN resolves to EAGLE)
     if cfg.speculative_algorithm != "EAGLE":
@@ -125,6 +123,7 @@ def build(model, hf_config, ctx):
     from sglang.srt.runtime_context import get_device, get_parallel, get_spec
 
     from sgl_amd_mono.common import guard
+    from sgl_amd_mono.glm53_flash.spec import state_dtypes
 
     p = get_parallel()
     L = int(get_spec().speculative_num_draft_tokens)
