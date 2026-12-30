@@ -24,14 +24,13 @@ are the guard block (``common/guard.py``).
 
 from __future__ import annotations
 
-import os
 from functools import partial
-from pathlib import Path
 from typing import Optional
 
 import torch
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.peer import PeerBuffer
 
 from . import layout as LY
@@ -103,16 +102,6 @@ def no_capture(what: str) -> None:
             f"Qwen3.8-Flash-Next monokernel: {what} inside a graph capture; the "
             "decode graph runner's eager warmup prepares every batch size first"
         )
-
-
-def ensure_writable_flydsl_cache() -> None:
-    """Point FlyDSL at a writable cache (aiter sets a read-only one)."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
 
 
 def launch_plans(kinds: list[str]) -> list[tuple[str, list[int]]]:

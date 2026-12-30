@@ -59,7 +59,12 @@ def _hf(**quant):
 
 
 def _cfg(**overrides):
-    return SimpleNamespace(**overrides)
+    values = dict(
+        speculative_algorithm=None,
+        enable_linear_replayssm=False,
+    )
+    values.update(overrides)
+    return SimpleNamespace(**values)
 
 
 def _mtp(**overrides):

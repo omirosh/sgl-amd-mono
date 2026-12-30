@@ -4,7 +4,7 @@ stages, and each stage's ranges partition its tasks (no task runs twice)."""
 
 import pytest
 
-from sgl_amd_mono.glm53_flash import HF_CONFIG
+from sgl_amd_mono.glm53_flash.config import HF_CONFIG
 from sgl_amd_mono.glm53_flash.gfx950.config import HIDDEN
 from sgl_amd_mono.glm53_flash.gfx950.layout import grouped_split, grouped_units_max
 from sgl_amd_mono.glm53_flash.gfx950.tiles import BLOCKS, WAVES

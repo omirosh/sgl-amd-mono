@@ -34,6 +34,14 @@ on:
         description: "Add GPQA, as the run-ci-extra label does"
         type: boolean
         default: false
+      speed:
+        description: "Add server-speed on non-[Perf] PRs, as the run-ci-perf modifier label does"
+        type: boolean
+        default: false
+      all_models:
+        description: "Run all PR/touched models on shared or broad changes instead of the 2-canary gate, as the run-ci-all modifier label does"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,12 +49,17 @@ permissions:
 concurrency:
   # Only runs that test: other label events, and pushes to a PR without the label,
   # must not cancel one. A new push cancels the run on the PR's previous head.
+  # `run-ci-perf` and `run-ci-all` are additive modifiers alongside `run-ci` or
+  # `run-ci-extra` (the runner hook requires `run-ci` or `run-ci-extra`).
   group: >-
     ${{ (github.event_name == 'workflow_dispatch'
-         || github.event.label.name == 'run-ci' || github.event.label.name == 'run-ci-extra'
-         || github.event.action != 'labeled'
-            && (contains(github.event.pull_request.labels.*.name, 'run-ci')
-                || contains(github.event.pull_request.labels.*.name, 'run-ci-extra')))
+         || ((contains(github.event.pull_request.labels.*.name, 'run-ci')
+              || contains(github.event.pull_request.labels.*.name, 'run-ci-extra'))
+             && (github.event.action != 'labeled'
+                 || github.event.label.name == 'run-ci'
+                 || github.event.label.name == 'run-ci-extra'
+                 || github.event.label.name == 'run-ci-perf'
+                 || github.event.label.name == 'run-ci-all')))
         && format('pr-test-amd-{0}', github.event.pull_request.number || inputs.pr)
         || github.run_id }}
   cancel-in-progress: true
@@ -83,7 +96,7 @@ jobs:
           labels="$(gh api "repos/$REPO/pulls/$PR" --jq '.labels[].name')"
           if grep -qxE 'run-ci|run-ci-extra' <<< "$labels"; then
             run=true
-            [[ "$ACTION" == labeled && "$LABEL" != run-ci && "$LABEL" != run-ci-extra ]] && run=false
+            [[ "$ACTION" == labeled && ! "$LABEL" =~ ^run-ci(-extra|-perf|-all)?$ ]] && run=false
             echo "run=$run" >> "$GITHUB_OUTPUT"
             echo "PR #$PR has the label; run the test: $run"
             exit 0
@@ -165,9 +178,19 @@ jobs:
         id: scope
         env:
           MODELS: ${{ inputs.models }}
+          SPEED_INPUT: ${{ inputs.speed || false }}
+          ALL_INPUT: ${{ inputs.all_models || false }}
         run: |
+          flags=()
+          pr_labels="$(jq -r '.labels[].name' pr.json)"
+          if [[ "$SPEED_INPUT" == true ]] || grep -qx 'run-ci-perf' <<< "$pr_labels"; then
+            flags+=(--speed)
+          fi
+          if [[ "$ALL_INPUT" == true ]] || grep -qx 'run-ci-all' <<< "$pr_labels"; then
+            flags+=(--all-models)
+          fi
           python3 harness/scripts/ci/scope.py --files files.json --title "$(cat title.txt)" \
-            --pr-dir pr --models "$MODELS" --out scope.json
+            --pr-dir pr --models "$MODELS" "${flags[@]+"${flags[@]}"}" --out scope.json
 
       - name: Image
         id: image
@@ -217,7 +240,8 @@ jobs:
     # The name a model's job has: `test (<model>)`.
     name: test (common)
     runs-on: [self-hosted, sgl-amd-mono-mi355x]
-    timeout-minutes: 1200
+    # Covers Slurm queue wait + 2h Slurm TIME_LIMIT (healthy common runs take 7-15 min).
+    timeout-minutes: 180
     outputs:
       infra: ${{ steps.infra.outputs.infra }}
     env:
@@ -226,6 +250,7 @@ jobs:
       CI_PR_SHA: ${{ needs.plan.outputs.pr_sha }}
       CI_BASE_SHA: ${{ needs.plan.outputs.base_sha }}
       CI_EXTRA: ${{ needs.plan.outputs.extra == 'true' && '1' || '' }}
+      TIME_LIMIT: "02:00:00"
       # The runner host's local disk: a shared home may be slow to write.
       RESULTS: /tmp/sgl-amd-mono-ci/${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -296,7 +321,8 @@ jobs:
     # Two runners on a cluster host that submits Slurm jobs (scripts/ci/runner.sh);
     # each job takes one of the two CI nodes.
     runs-on: [self-hosted, sgl-amd-mono-mi355x]
-    timeout-minutes: 1200
+    # Covers Slurm queue wait on the shared nodes + 6h Slurm TIME_LIMIT (8h with run-ci-extra).
+    timeout-minutes: 600
     strategy:
       fail-fast: false
       matrix:
@@ -307,6 +333,7 @@ jobs:
       CI_PR_SHA: ${{ needs.plan.outputs.pr_sha }}
       CI_BASE_SHA: ${{ needs.plan.outputs.base_sha }}
       CI_EXTRA: ${{ needs.plan.outputs.extra == 'true' && '1' || '' }}
+      TIME_LIMIT: ${{ needs.plan.outputs.extra == 'true' && '08:00:00' || '06:00:00' }}
       # The runner host's local disk: a shared home may be slow to write.
       RESULTS: /tmp/sgl-amd-mono-ci/${{ github.run_id }}-${{ github.run_attempt }}
     steps:

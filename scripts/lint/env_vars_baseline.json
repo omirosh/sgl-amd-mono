@@ -1,0 +1,216 @@
+{
+  "reads": {
+    "sgl_amd_mono/__init__.py": [
+      "SGLANG_AMD_MONO_MUSE_DRAFT"
+    ],
+    "sgl_amd_mono/common/arch.py": [
+      "<dynamic>",
+      "HSA_XNACK",
+      "SGLANG_AMD_MONO_BLOCKS",
+      "SGLANG_AMD_MONO_NO_XCNT"
+    ],
+    "sgl_amd_mono/common/hip_ext.py": [
+      "PYTORCH_ROCM_ARCH",
+      "SGLANG_AMD_MONO_CACHE_DIR"
+    ],
+    "sgl_amd_mono/common/precompile.py": [
+      "COMPILE_ONLY"
+    ],
+    "sgl_amd_mono/common/rocm_codegen.py": [
+      "SGLANG_AMD_MONO_ROCM_LLVM_OPT",
+      "SGLANG_AMD_MONO_ROCM_LLVM_SCOPE"
+    ],
+    "sgl_amd_mono/deepseek_v4/layer_launch.py": [
+      "<dynamic>"
+    ],
+    "sgl_amd_mono/deepseek_v4/spec.py": [
+      "AITER_BF16_FP8_MOE_BOUND",
+      "AITER_FORCE_A8W4"
+    ],
+    "sgl_amd_mono/deepseek_v41/gfx950/runner.py": [
+      "SGLANG_AMD_MONO_TOKEN_PAR"
+    ],
+    "sgl_amd_mono/deepseek_v41/glue/__init__.py": [
+      "<dynamic>",
+      "SGLANG_AMD_MONO_DSV41_GLUE"
+    ],
+    "sgl_amd_mono/deepseek_v41/glue/accept.py": [
+      "SGLANG_SPEC_TP_SYNC"
+    ],
+    "sgl_amd_mono/ergo/draft.py": [
+      "SGLANG_AMD_MONO_ERGO_DRAFT"
+    ],
+    "sgl_amd_mono/ergo/gfx950/runner.py": [
+      "SGLANG_AMD_MONO_ERGO_GLOBAL",
+      "SGLANG_AMD_MONO_ERGO_SWA"
+    ],
+    "sgl_amd_mono/glm53/draft.py": [
+      "SGLANG_AMD_MONO_DRAFT_FAULT"
+    ],
+    "sgl_amd_mono/kimi_k3/spec.py": [
+      "SGLANG_AMD_MONO_K3_K1",
+      "SGLANG_AMD_MONO_K3_K2_OPT",
+      "SGLANG_AMD_MONO_K3_MLA_PRE",
+      "SGLANG_AMD_MONO_K3_TILED",
+      "SGLANG_AMD_MONO_K3_WIDE"
+    ],
+    "sgl_amd_mono/kimi_k31/wide.py": [
+      "<dynamic>",
+      "SGLANG_AMD_MONO_K31_WIDE_BUCKETS",
+      "SGLANG_AMD_MONO_K31_WIDE_DEADLINE_S",
+      "SGLANG_AMD_MONO_K31_WIDE_DSA_POST",
+      "SGLANG_AMD_MONO_K31_WIDE_LAUNCH_SORT",
+      "SGLANG_AMD_MONO_K31_WIDE_LAUNCH_TOPK",
+      "SGLANG_AMD_MONO_K31_WIDE_OPT",
+      "SGLANG_AMD_MONO_K31_WIDE_TL_DUMP"
+    ],
+    "sgl_amd_mono/muse_spark/draft.py": [
+      "SGLANG_AMD_MONO_DRAFT_FC_SHARD",
+      "SGLANG_AMD_MONO_DRAFT_KERNELS",
+      "SGLANG_AMD_MONO_DRAFT_SKIP",
+      "SGLANG_AMD_MONO_DRAFT_STAGE"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/config.py": [
+      "SGLANG_AMD_MONO_MUSE_WIDTHS"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/device.py": [
+      "SGLANG_AMD_MONO_ATTN_CM",
+      "SGLANG_AMD_MONO_OG_ONCE",
+      "SGLANG_AMD_MONO_PUSH_ALL",
+      "SGLANG_AMD_MONO_WTRACE_BIDS"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/layer.py": [
+      "SGLANG_AMD_MONO_K1_LATE_UNP",
+      "SGLANG_AMD_MONO_KERNARG_PRELOAD"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/runner.py": [
+      "SGLANG_AMD_MONO_ATTN_PLAN",
+      "SGLANG_AMD_MONO_CODE_PREFETCH",
+      "SGLANG_AMD_MONO_MUSE_BF16_K2",
+      "SGLANG_AMD_MONO_MUSE_BF16_MONO",
+      "SGLANG_AMD_MONO_MUSE_DEFER_K1",
+      "SGLANG_AMD_MONO_MUSE_KERNELS",
+      "SGLANG_AMD_MONO_MUSE_LAYER",
+      "SGLANG_AMD_MONO_MUSE_LOOP",
+      "SGLANG_AMD_MONO_MUSE_PSHARD",
+      "SGLANG_AMD_MONO_MUSE_SKIP",
+      "SGLANG_AMD_MONO_MUSE_TRACE",
+      "SGLANG_AMD_MONO_MUSE_UG_DYN",
+      "SGLANG_AMD_MONO_MUSE_XQ_PRE",
+      "SGLANG_AMD_MONO_SPLIT_BUILDS"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/stages/attention.py": [
+      "SGLANG_AMD_MONO_ATTN_EARLY",
+      "SGLANG_AMD_MONO_ATTN_FDIV",
+      "SGLANG_AMD_MONO_ATTN_RING_WAIT0"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/stages/ffn.py": [
+      "SGLANG_AMD_MONO_BND_FIN",
+      "SGLANG_AMD_MONO_FIN_IDLE",
+      "SGLANG_AMD_MONO_FIN_PARTS",
+      "SGLANG_AMD_MONO_FIN_PPT2",
+      "SGLANG_AMD_MONO_K3W_DEPTH_DN",
+      "SGLANG_AMD_MONO_K3W_DEPTH_UG",
+      "SGLANG_AMD_MONO_K3W_RING_UG",
+      "SGLANG_AMD_MONO_K3_DNQ",
+      "SGLANG_AMD_MONO_K3_DNQ_MAX",
+      "SGLANG_AMD_MONO_K3_GVS",
+      "SGLANG_AMD_MONO_K3_PROBE_TILES",
+      "SGLANG_AMD_MONO_K3_RAW",
+      "SGLANG_AMD_MONO_K3_SLOTS",
+      "SGLANG_AMD_MONO_K3_UGQ",
+      "SGLANG_AMD_MONO_K3_UGQ_MAX",
+      "SGLANG_AMD_MONO_K3_WAVE",
+      "SGLANG_AMD_MONO_K3_WSLOT",
+      "SGLANG_AMD_MONO_PF_DN",
+      "SGLANG_AMD_MONO_PF_DN_CH",
+      "SGLANG_AMD_MONO_PF_EXP",
+      "SGLANG_AMD_MONO_PF_EXP_CH",
+      "SGLANG_AMD_MONO_PF_EXP_MB",
+      "SGLANG_AMD_MONO_PF_UNP",
+      "SGLANG_AMD_MONO_PLAN_IDX",
+      "SGLANG_AMD_MONO_PLAN_OVL",
+      "SGLANG_AMD_MONO_RSAG3",
+      "SGLANG_AMD_MONO_UNP_FULL"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/stages/post_attn.py": [
+      "SGLANG_AMD_MONO_K2_RING",
+      "SGLANG_AMD_MONO_O_CHUNK",
+      "SGLANG_AMD_MONO_PRED_FIRST",
+      "SGLANG_AMD_MONO_ROUTER_PURE",
+      "SGLANG_AMD_MONO_ROUTE_SPLIT",
+      "SGLANG_AMD_MONO_RSAG",
+      "SGLANG_AMD_MONO_TOP8X"
+    ],
+    "sgl_amd_mono/muse_spark/gfx1250/stages/pre_attn.py": [
+      "SGLANG_AMD_MONO_PF_K1"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/config.py": [
+      "SGLANG_AMD_MONO_MUSE_WIDTHS"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/device.py": [
+      "SGLANG_AMD_MONO_MUSE_ATTN_FULL_NT",
+      "SGLANG_AMD_MONO_MUSE_ATTN_QA_KEEP",
+      "SGLANG_AMD_MONO_MUSE_BND64",
+      "SGLANG_AMD_MONO_MUSE_DN_DYN",
+      "SGLANG_AMD_MONO_MUSE_MERGE_SPLIT",
+      "SGLANG_AMD_MONO_MUSE_PART_BF16"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/draft_fc.py": [
+      "SGLANG_AMD_MONO_KERNARG_PRELOAD"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/draft_layer.py": [
+      "SGLANG_AMD_MONO_KERNARG_PRELOAD"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/layer.py": [
+      "SGLANG_AMD_MONO_KERNARG_PRELOAD"
+    ],
+    "sgl_amd_mono/muse_spark/gfx950/runner.py": [
+      "SGLANG_AMD_MONO_CODE_PREFETCH",
+      "SGLANG_AMD_MONO_MUSE_BF16_K2",
+      "SGLANG_AMD_MONO_MUSE_BF16_MONO",
+      "SGLANG_AMD_MONO_MUSE_DEFER_K1",
+      "SGLANG_AMD_MONO_MUSE_KERNELS",
+      "SGLANG_AMD_MONO_MUSE_LAYER",
+      "SGLANG_AMD_MONO_MUSE_PSHARD",
+      "SGLANG_AMD_MONO_MUSE_SKIP",
+      "SGLANG_AMD_MONO_MUSE_TPX",
+      "SGLANG_AMD_MONO_MUSE_TRACE",
+      "SGLANG_AMD_MONO_MUSE_UG_DYN",
+      "SGLANG_AMD_MONO_MUSE_XQ_PRE",
+      "SGLANG_AMD_MONO_SPLIT_BUILDS"
+    ],
+    "sgl_amd_mono/muse_spark/muse_tlx/runner.py": [
+      "SGLANG_AMD_MONO_MUSE_KERNELS",
+      "SGLANG_TLX_MOE_A16W4"
+    ],
+    "sgl_amd_mono/muse_spark/muse_tlx/spec.py": [
+      "SGLANG_AITER_KV_CACHE_LAYOUT"
+    ],
+    "sgl_amd_mono/muse_spark/spec.py": [
+      "SGLANG_AITER_KV_CACHE_LAYOUT",
+      "SGLANG_AMD_MONO_ATTN_DUMP",
+      "SGLANG_AMD_MONO_MUSE_BF16_K2",
+      "SGLANG_AMD_MONO_MUSE_BF16_MONO",
+      "SGLANG_AMD_MONO_MUSE_KERNELS"
+    ],
+    "sgl_amd_mono/muse_spark/weights.py": [
+      "SGLANG_AMD_MONO_MUSE_FP8_DENSE",
+      "SGLANG_AMD_MONO_MUSE_QUANT_BF16"
+    ],
+    "sgl_amd_mono/qwen35_a17b/fp8/gfx950/barrier.py": [
+      "SGLANG_AMD_MONO_BARRIER_GRID"
+    ],
+    "sgl_amd_mono/qwen38_flash_next/draft.py": [
+      "SGLANG_AMD_MONO_QWEN38_DRAFT_HEAD_FP8"
+    ]
+  },
+  "writes": {
+    "sgl_amd_mono/muse_spark/spec.py": [
+      "SGLANG_AMD_MONO_K3_WAVE"
+    ],
+    "sgl_amd_mono/qwen35_a17b/fp8/gfx950/gemv.py": [
+      "SGLANG_ROCM_SMALLM_FP8_BS"
+    ]
+  }
+}

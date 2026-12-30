@@ -54,7 +54,10 @@ class TestErgoServer(CustomTestCase):
         env = {**os.environ, **ENV}
         if env.get("SGLANG_SIMULATE_ACC_LEN"):
             raise RuntimeError("This test needs real DSpark acceptance")
-        cls.logs = (tempfile.NamedTemporaryFile(), tempfile.NamedTemporaryFile())
+        cls.logs = (
+            tempfile.NamedTemporaryFile("w+"),
+            tempfile.NamedTemporaryFile("w+"),
+        )
         cls.process = popen_launch_server(
             MODEL,
             URL,

@@ -8,14 +8,14 @@
 # out/ (result.json, logs) goes back to $CI_RUN_DIR/out.tgz on shared storage.
 #
 # Environment (exported by slurm_launch.sh): CI_MODEL CI_CHECKS CI_MODE CI_HARNESS CI_REPO
-# CI_PR CI_PR_SHA CI_BASE_SHA CI_IMAGE CI_NODE_SCRATCH CI_MODEL_ROOT CI_RUN_DIR
+# CI_PR CI_PR_SHA CI_BASE_SHA CI_IMAGE CI_NODE_SCRATCH CI_RUN_DIR
 # CI_EXIT_FILE
 
 exec 2>&1   # some schedulers' batch --output captures stdout only
 set -uo pipefail
 
 : "${CI_MODEL:?}" "${CI_HARNESS:?}" "${CI_REPO:?}" "${CI_PR_SHA:?}" "${CI_BASE_SHA:?}"
-: "${CI_IMAGE:?}" "${CI_NODE_SCRATCH:?}" "${CI_MODEL_ROOT:?}" "${CI_RUN_DIR:?}" "${CI_EXIT_FILE:?}"
+: "${CI_IMAGE:?}" "${CI_NODE_SCRATCH:?}" "${CI_RUN_DIR:?}" "${CI_EXIT_FILE:?}"
 JOB_ID="${SLURM_JOB_ID:-${SPUR_JOB_ID:-$$}}"
 WS="$CI_NODE_SCRATCH/job-$JOB_ID"
 CACHE="$CI_NODE_SCRATCH/cache"
@@ -60,47 +60,6 @@ checkout() {  # DIR SHA: the commit's tree, fetched by SHA (a fork's PR head via
 mkdir -p "$WS/out" "$WS/harness/scripts" "$CACHE"
 cp -a "$CI_HARNESS" "$WS/harness/scripts/ci"
 
-# The model's checkpoints, mirrored to local disk: shared storage reads too slowly
-# to load servers from. A mirror is redone when its source's config or index
-# changes; the container sees the mirror at the checkpoint's path (models.py's).
-# A checkpoint kept elsewhere on the cluster is named in the runner account's
-# CHECKPOINT_SOURCES file, one "<path in models.py> <where it is>" a line.
-MIRROR="$CI_NODE_SCRATCH/models"
-CHECKPOINT_SOURCES="${CHECKPOINT_SOURCES:-$HOME/.sgl_amd_mono_ci/checkpoint_sources}"
-mkdir -p "$MIRROR$CI_MODEL_ROOT"
-mirror() {
-    local path=$1 dst="$MIRROR$1" src stamp
-    # (|| true: no sources file is fine, and a failed substitution would end the job under set -e)
-    src="$(awk -v p="$path" '$1 == p {print $2; exit}' "$CHECKPOINT_SOURCES" 2>/dev/null || true)"
-    src="${src:-$path}"
-    if [[ ! -d "$src" ]]; then
-        # downloaded straight to the mirror, or not on the cluster
-        [[ -d "$dst" ]] || echo "[mono-ci-job] no checkpoint at $src"
-        return 0
-    fi
-    stamp="$(stat -c '%n %s %Y' "$src"/config.json "$src"/*.index.json 2>/dev/null || true)"
-    [[ -f "$dst/.mirror" && "$(cat "$dst/.mirror")" == "$stamp" ]] && return 0
-    echo "[mono-ci-job] mirroring $src to $dst $(date -u +%FT%TZ)"
-    mkdir -p "$dst"
-    rm -f "$dst/.mirror"
-    # -L: a hub-cache snapshot is symlinks into its blobs. .cache: huggingface-cli's
-    # download metadata, not always readable by others
-    rsync -aL --delete --exclude .mirror --exclude .cache "$src/" "$dst/"
-    echo "$stamp" > "$dst/.mirror"
-    echo "[mono-ci-job] mirrored $src $(date -u +%FT%TZ)"
-}
-# CI_MODEL=all with CI_STAGE_ONLY: every checkpoint the library supports
-if [[ "$CI_MODEL" == all ]]; then
-    paths="$(python3 "$WS/harness/scripts/ci/models.py" checkpoints)"
-else
-    paths="$(python3 "$WS/harness/scripts/ci/models.py" paths "$CI_MODEL")"
-fi
-for path in $paths; do
-    mirror "$path"
-done
-# CI_STAGE_ONLY=1: fill the mirror and stop (staging a node ahead of the CI)
-[[ -n "${CI_STAGE_ONLY:-}" ]] && exit 0
-
 checkout "$WS/pr" "$CI_PR_SHA"
 checkout "$WS/base" "$CI_BASE_SHA"
 
@@ -121,15 +80,51 @@ if ! docker image inspect "$CI_IMAGE" >/dev/null 2>&1; then
     done
 fi
 
+# The model's checkpoints (models.py's paths; all: every model's), downloaded to the
+# node before any PR code runs. ready/<repo> links to a whole snapshot, which
+# run_model.py serves. The test container mounts them read-only: a PR cannot change
+# the weights a later job loads.
+MODEL_CACHE="$CI_NODE_SCRATCH/hf-models"
+mkdir -p "$MODEL_CACHE"
+repos="$(python3 "$WS/harness/scripts/ci/models.py" paths "$CI_MODEL")"
+if [[ -n "$repos" && "$CI_CHECKS" =~ server|download ]]; then
+    # shellcheck disable=SC2086  # one argument a repo
+    docker run --rm --name "$NAME-dl" --network host -v "$MODEL_CACHE:/hf-models" \
+        --env-file <(printf 'HF_TOKEN=%s\n' "$(tr -d '[:space:]' < "$HF_TOKEN_FILE" 2>/dev/null)") \
+        "$CI_IMAGE" python3 -c '
+import os, sys
+from huggingface_hub import HfApi, snapshot_download
+missing = False
+for repo in sys.argv[1:]:
+    ready = f"/hf-models/ready/{repo}"
+    try:
+        # by commit: without the Hub, snapshot_download would return a partial
+        # cached snapshot instead of failing
+        sha = HfApi().model_info(repo).sha
+        snap = snapshot_download(repo, revision=sha, cache_dir="/hf-models/hub", max_workers=16)
+    except Exception as e:
+        print(f"[mono-ci-job] cannot download {repo}: {type(e).__name__}: {e}")
+        missing |= not os.path.isdir(ready)  # else the node has an earlier download
+        continue
+    os.makedirs(os.path.dirname(ready), exist_ok=True)
+    if os.path.islink(ready):
+        os.remove(ready)
+    os.symlink(os.path.relpath(snap, os.path.dirname(ready)), ready)
+    print(f"[mono-ci-job] {repo}: {sha}")
+sys.exit(missing)
+' $repos
+fi
+[[ "$CI_CHECKS" == download ]] && exit 0
+
 docker run -d --name "$NAME" \
     --network host --ipc host \
     --device /dev/kfd --device /dev/dri --group-add video \
     --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
     --shm-size 64g --ulimit memlock=-1 --ulimit stack=67108864 \
     -v "$WS:/ci" -v "$CACHE:/cache" -v "$MONOKERNEL_OFF_REF_SHARED:/cache/monokernel_off_ref:$MONOKERNEL_OFF_REF_MOUNT" \
-    -v "$MIRROR$CI_MODEL_ROOT:$CI_MODEL_ROOT:ro" \
+    -v "$MODEL_CACHE:/hf-models:ro" \
     -e HF_HOME=/cache/hf -e PIP_CACHE_DIR=/cache/pip \
-    -e CI_MODEL_ROOT="$CI_MODEL_ROOT" -e CI_IMAGE="$CI_IMAGE" -e CI_PR_SHA="$CI_PR_SHA" -e CI_BASE_SHA="$CI_BASE_SHA" \
+    -e CI_IMAGE="$CI_IMAGE" -e CI_PR_SHA="$CI_PR_SHA" -e CI_BASE_SHA="$CI_BASE_SHA" \
     -e MONO_CI_NUM_EXAMPLES -e MONO_CI_CONCURRENCY -e CI_EXTRA \
     -w /ci "$CI_IMAGE" sleep infinity
 

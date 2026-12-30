@@ -3,7 +3,7 @@
 
 import msgspec
 
-from sgl_amd_mono.qwen38_flash_next import FP8_MAX_R
+from sgl_amd_mono.qwen38_flash_next.config import FP8_MAX_R
 
 # the text config's shapes, which the kernel builds in
 HIDDEN = 2560

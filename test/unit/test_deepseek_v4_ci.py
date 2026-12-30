@@ -108,18 +108,15 @@ def test_no_automatic_run_holds_the_model(tmp_path):
 
 
 def test_the_job_holds_the_target_and_the_checkpoint_with_the_draft():
-    """A job mirrors its entry's ``paths`` to the node and sets each as its variable
+    """A job downloads its entry's ``paths`` to the node and sets each as its variable
     (slurm_job.sh, run_model.py): the target's checkpoint, which the entry's other
-    server checks serve as before, and the one with the DSpark draft, both among the
-    checkpoints the nodes stage."""
-    models = _load(CI / "models.py")
-    entry = models.MODELS[MODEL]
+    server checks serve as before, and the one with the DSpark draft."""
+    entry = _entry()
     assert entry["paths"] == {
-        TARGET_PATH: f"{models.HF}/deepseek-ai/DeepSeek-V4-Pro",
-        DRAFT_PATH: f"{models.HF}/deepseek-ai/DeepSeek-V4-Pro-DSpark",
+        TARGET_PATH: "deepseek-ai/DeepSeek-V4-Pro",
+        DRAFT_PATH: "deepseek-ai/DeepSeek-V4-Pro-DSpark",
     }
     assert entry["model_env"] == TARGET_PATH
-    assert set(entry["paths"].values()) <= set(models.CHECKPOINTS)
 
 
 def test_the_recipe_hands_its_servers_the_draft_the_job_names(monkeypatch):

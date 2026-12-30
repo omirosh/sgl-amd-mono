@@ -60,8 +60,8 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.qwen38_flash_next import HF_CONFIG
 from sgl_amd_mono.qwen38_flash_next import spec as target
+from sgl_amd_mono.qwen38_flash_next.config import HF_CONFIG
 
 logger = logging.getLogger(__name__)
 

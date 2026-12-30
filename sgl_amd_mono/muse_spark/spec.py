@@ -51,7 +51,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
 
 from sgl_amd_mono.common.arch import GFX1250
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.muse_spark import DRAFT_TOKENS, HF_CONFIG, TP
+from sgl_amd_mono.muse_spark.config import DRAFT_TOKENS, HF_CONFIG, TP
 
 if GFX1250:
     # The server's expert-item form (``gfx1250.stages.ffn.K3_WAVE``): a wave streams a whole item through its own

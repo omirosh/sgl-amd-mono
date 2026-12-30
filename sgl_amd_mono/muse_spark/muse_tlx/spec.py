@@ -51,7 +51,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.muse_spark import HF_CONFIG, TP
+from sgl_amd_mono.muse_spark.config import HF_CONFIG, TP
 from sgl_amd_mono.muse_spark.muse_tlx import check
 from sgl_amd_mono.muse_spark.muse_tlx.runner import (
     MAX_REQUESTS,

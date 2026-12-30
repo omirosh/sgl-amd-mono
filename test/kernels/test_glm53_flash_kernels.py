@@ -185,6 +185,14 @@ class TestMonoGlm53FlashKernels(CustomTestCase):
                 if tp > 2 or rows <= 4:
                     self._run(tp, *long, "--rows", str(rows), *args)
 
+    def test_a_lagging_wave_changes_nothing(self):
+        # the expert up sums run two rounds at TP2 only, and the pool select is split
+        # past 100K tokens; without the barrier, the delayed launch must differ
+        self._run(2, "--kind", "kda", "--rows", "4", "--check-lag")
+        long = ["--max-len", "131072", "--lens", "110000,100007"]
+        for tp in (4, 8):
+            self._run(tp, "--kind", "dsa", "--rows", "2", "--check-lag", *long)
+
     def test_the_tail_matches_a_torch_tail(self):
         self._check("--kind", "head", "--check-head", widths=(2, 4, 8))
 

@@ -35,7 +35,7 @@ QUANT_BF16 = os.environ.get("SGLANG_AMD_MONO_MUSE_QUANT_BF16", "0") == "1"
 FP8_DENSE = os.environ.get("SGLANG_AMD_MONO_MUSE_FP8_DENSE", "0") == "1"
 
 from sgl_amd_mono.common.arch import GFX1250
-from sgl_amd_mono.muse_spark import TP
+from sgl_amd_mono.muse_spark.config import TP
 from sgl_amd_mono.muse_spark.gfx950.config import (
     EXPERTS,
     GATE_TEMPERATURE,

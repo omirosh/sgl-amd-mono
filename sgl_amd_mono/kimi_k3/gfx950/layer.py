@@ -48,7 +48,7 @@ from sgl_amd_mono.common.plan import (
     pair_layout,
 )
 from sgl_amd_mono.common.sync import Mailbox, Space, preg, shift, sreg
-from sgl_amd_mono.kimi_k3 import MAX_ROWS
+from sgl_amd_mono.kimi_k3.config import MAX_ROWS
 from sgl_amd_mono.kimi_k3.gfx950.stages import gemv as gemv
 from sgl_amd_mono.kimi_k3.gfx950.stages import moe as k2b
 from sgl_amd_mono.kimi_k3.gfx950.stages import oproj as k2a
@@ -284,7 +284,7 @@ def tag_offset() -> int:
     """Where the tagged x rows (OPT_TAG_X) start in the scratch: past every
     launch's layout at its widest, so no other launch's plain word sits where
     these keep tags."""
-    from sgl_amd_mono.kimi_k3 import MAX_BLOCKS
+    from sgl_amd_mono.kimi_k3.config import MAX_BLOCKS
     from sgl_amd_mono.kimi_k3.gfx950 import k1
     from sgl_amd_mono.kimi_k3.gfx950.attention import mla_pre
 

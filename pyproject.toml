@@ -24,3 +24,28 @@ include = ["sgl_amd_mono*"]
 "*" = ["*.hip", "*.h"]
 # the TLX kernels' LLVM IR and their MIT licence (muse_spark/muse_tlx/kernels/README.md)
 "sgl_amd_mono.muse_spark.muse_tlx.kernels" = ["*.ll", "LICENSE-tokenspeed"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+# Opt-in typed SGLang boundaries and migrated model specs checked in cpu-tests.yml.
+include = [
+    "scripts/lint/check_env_vars.py",
+    "scripts/lint/check_repo_hygiene.py",
+    "sgl_amd_mono/__init__.py",
+    "sgl_amd_mono/common/arch.py",
+    "sgl_amd_mono/common/cache.py",
+    "sgl_amd_mono/common/code_addr.py",
+    "sgl_amd_mono/common/peer.py",
+    "sgl_amd_mono/common/plan.py",
+    "sgl_amd_mono/common/precompile.py",
+    "sgl_amd_mono/common/sglang_types.py",
+    "sgl_amd_mono/ergo/spec.py",
+    "sgl_amd_mono/kimi_k31/spec.py",
+    "sgl_amd_mono/minimax_m31/spec.py",
+    "sgl_amd_mono/qwen35_a17b/spec.py",
+    "sgl_amd_mono/qwen35_a17b/fp8/check.py",
+    "sgl_amd_mono/qwen35_a17b/fp8/spec.py",
+    "sgl_amd_mono/qwen4_exp/spec.py",
+]

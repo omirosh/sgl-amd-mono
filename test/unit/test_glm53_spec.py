@@ -26,8 +26,9 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     from sglang.srt.monokernels import spec as registry
 
 import sgl_amd_mono
-from sgl_amd_mono.glm53 import HF_CONFIG, check
+from sgl_amd_mono.glm53 import check
 from sgl_amd_mono.glm53 import spec as glm53
+from sgl_amd_mono.glm53.config import HF_CONFIG
 from sgl_amd_mono.glm53.gfx950.weights import rope_tables
 
 # GLM-5.3's layer structure and quantization (its config.json)

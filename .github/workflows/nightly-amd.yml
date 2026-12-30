@@ -3,10 +3,10 @@ name: Nightly (AMD)
 # main on the newest SGLang ROCm image: `common` and one job a nightly model
 # (`nightly` in scripts/ci/models.py; the weekly run adds the `weekly` models), each
 # a list of checks (scripts/ci/README.md has the table: which checks run when).
-# Sunday to Friday the nightly runs server-accuracy on GSM8K, monokernels on,
-# against the monokernel-off reference (an off side of its own when the reference
-# lacks the model's recipe): it catches what a PR that skipped
-# server-accuracy (more than 3 changed model packages) or a new image broke.
+# Sunday to Friday the nightly runs server-accuracy on GSM8K and one-sided
+# server-speed (main against the monokernel-off reference, catching regressions
+# from non-[Perf] PRs and shared-path changes that ran the 2-canary gate or
+# skipped PR server-speed).
 # Saturday's weekly run measures server-speed and every benchmark, monokernels on
 # and off, at every kernel width; its off results become the monokernel-off
 # reference (monokernel_off_ref) the nightly and the PR test read until the next one.
@@ -27,6 +27,10 @@ on:
         default: ""
       speed:
         description: "Add server-speed (main against the monokernel-off reference)"
+        type: boolean
+        default: false
+      download:
+        description: "Only download every model's checkpoints to each CI node (after adding a model, or for a new or wiped node)"
         type: boolean
         default: false
       image:
@@ -91,8 +95,35 @@ jobs:
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "image: $IMAGE"
 
+  # Every model's checkpoints on every node, so that a test job does not wait for them
+  download:
+    needs: plan
+    if: inputs.download || needs.plan.outputs.mode == 'weekly'
+    name: download (${{ matrix.node }})
+    runs-on: [self-hosted, sgl-amd-mono-mi355x]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [crsuse2-m2m-v3-010, crsuse2-m2m-v3-022, crsuse2-m2m-v3-060, crsuse2-m2m-v3-123]
+    env:
+      CI_NODE: ${{ matrix.node }}
+      CI_IMAGE: ${{ needs.plan.outputs.image }}
+      CI_PR_SHA: ${{ needs.plan.outputs.sha }}
+      CI_BASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: harness
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - run: bash harness/scripts/ci/slurm_launch.sh all download
+
   test:
     needs: plan
+    if: ${{ !inputs.download }}
     # `nightly (<model>)` or `weekly (<model>)`, as the PR test's `test (<model>)`;
     # queue_status.py finds the scheduled nightly's jobs by the `nightly (` prefix.
     name: ${{ needs.plan.outputs.mode }} (${{ matrix.model }})
@@ -149,7 +180,7 @@ jobs:
 
   report:
     needs: [plan, test]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && !inputs.download
     runs-on: ubuntu-latest
     permissions:
       contents: read

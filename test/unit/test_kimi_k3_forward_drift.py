@@ -1,4 +1,5 @@
-"""The Kimi-K3 forward this plugin reproduces, pinned by source digest.
+# SPDX-License-Identifier: Apache-2.0
+"""The Kimi-K3 forward this plugin reproduces, pinned by normalized AST digest.
 
 ``_Built`` replaces the whole model forward for a routed step. So
 ``_backbone``, ``_layer`` and ``_pre_o_proj`` are a copy of what SGLang's own
@@ -6,64 +7,52 @@ forward does. ``SGLANG_READS`` catches a rename. It cannot catch a changed
 branch. A changed branch here gives wrong tokens on routed steps and right
 tokens everywhere else, which is the hardest kind of bug to find.
 
-This test fails whenever one of those functions changes at all, including on a
-comment. That is deliberate, and it is noisy.
-
-When it fails, do this. Read the SGLang function next to the plugin function
-named below. Decide whether the change affects a routed step. Update
-``_Built`` if it does. Then put the new digest here, in the same commit. Never
-update a digest without reading the diff. That is the whole point of the test.
+Digests hash the parsed AST with comments, docstrings, and formatting stripped
+(no SGLang runtime module is imported). When a digest fails: read the SGLang
+function next to the plugin function named below, update ``_Built`` if a routed
+step is affected, then put the new digest here in the same commit. Never update
+a digest without reading the diff.
 """
 
-import hashlib
-import inspect
-
+import ast_drift
 import pytest
-from sglang.srt.models import kimi_k3
 
-# (class, method) -> sha256 prefix of inspect.getsource, and what in
+MODEL_FILE = "srt/models/kimi_k3.py"
+
+# (class, method) -> normalized AST sha256 prefix, and what in
 # sgl_amd_mono/kimi_k3/spec.py reproduces it
 PINNED = {
     ("KimiK3ForConditionalGeneration", "forward"): (
-        "e35d07d1e2292cff",
+        "a503e8051aafbe6f",
         "_Built.forward",
     ),
     # SGLang a841149815: the multimodal sequence-parallel gather also needs
     # pp world size 1 and embeds; routed steps never take that branch
     ("KimiK3LinearForCausalLM", "forward"): (
-        "888cd7741f789536",
+        "4b57088bfa0a9b8a",
         "_Built.language_forward",
     ),
     ("KimiK3LinearModel", "forward"): (
-        "de1b4a8b58f8678a",
+        "441c152a54fac27c",
         "_Built._backbone",
     ),
-    # SGLang #54827 and #57134 changed only the DWDP hooks (on_attn_end, then the
-    # _kda_dwdp -> _dense_dwdp rename); _Built._layer does not reproduce them
-    # SGLang #54663: only the DWDP hooks again (shared-expert DWDP on pure-TP prefill)
+    # SGLang #54827, #57134, and #54663 changed only DWDP hooks; _Built._layer
+    # does not reproduce them
     ("KimiK3DecoderLayer", "forward"): (
-        "e35e8f7cc99c5b6a",
+        "02b18cdf51e587c3",
         "_Built._layer",
     ),
-    # SGLang #56850 changed only the sequence-parallel gather, which decode and
-    # verify never run
-    # SGLang #54663: an after_gather DWDP hook, None unless DWDP is on
+    # SGLang #56850 and #54663 changed only sequence-parallel / DWDP hooks
     ("KimiK3DecoderLayer", "_run_self_attn"): (
-        "b1a68fb6aa0e511f",
+        "1aa50bc9b1dd8d0d",
         "_Built._pre_o_proj",
     ),
-    # what _run_self_attn runs outside a sequence-parallel prefill
+    # SGLang #53323 (NPU prefetch) and #48371 (mlp-sync idle skip, refused by spec)
     ("KimiK3DecoderLayer", "_attend"): (
-        # SGLang #53323 ends it with an NPU-only KV prefetch (a no-op on ROCm)
-        "51156f11b0b3b988",
+        "1c18ba0451839920",
         "_Built._pre_o_proj",
     ),
 }
-
-
-def _digest(cls: str, method: str) -> str:
-    src = inspect.getsource(getattr(getattr(kimi_k3, cls), method))
-    return hashlib.sha256(src.encode()).hexdigest()[:16]
 
 
 @pytest.mark.parametrize(
@@ -71,7 +60,7 @@ def _digest(cls: str, method: str) -> str:
 )
 def test_the_reproduced_forward_has_not_drifted(cls, method):
     want, mirror = PINNED[cls, method]
-    got = _digest(cls, method)
+    got = ast_drift.ast_digest(MODEL_FILE, f"{cls}.{method}")
     assert got == want, (
         f"{cls}.{method} changed ({want} -> {got}). "
         f"sgl_amd_mono/kimi_k3/spec.py's {mirror} reproduces it: read the diff, "

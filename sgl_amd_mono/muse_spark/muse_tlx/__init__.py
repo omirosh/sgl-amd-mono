@@ -13,6 +13,3 @@ rows of up to 16 one-token decode requests, its mailboxes in the peer memory of
 is the server's (FP8 e4m3 in 16-key pages, the cookbook's, or BF16 in 64-key pages) with
 SGLang's sliding window, compiled in at the build. How to serve it: ``README.md``.
 """
-
-# A mailbox poll retry on MI350X takes at least 0.12 us, so this allows about 8 s.
-DEFAULT_RETRIES = 1 << 26

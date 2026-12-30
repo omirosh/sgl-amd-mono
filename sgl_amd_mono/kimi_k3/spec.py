@@ -70,7 +70,7 @@ except ModuleNotFoundError:  # SGLang before sgl-project/sglang#45389
     )
 
 from sgl_amd_mono.common.plan import BLOCKS
-from sgl_amd_mono.kimi_k3 import (
+from sgl_amd_mono.kimi_k3.config import (
     CORE,
     HF_CONFIG,
     LINEAR_ATTN_CONFIG,

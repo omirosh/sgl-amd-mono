@@ -21,14 +21,13 @@ forward (``bind``), which reads only pointers and shapes.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import torch
 
 from sgl_amd_mono.common import guard
+from sgl_amd_mono.common.cache import ensure_writable_flydsl_cache
 from sgl_amd_mono.common.peer import PeerBuffer
 from sgl_amd_mono.common.precompile import compile_only
 from sgl_amd_mono.deepseek_v4.gfx950.config import BLOCK_TOKENS
@@ -77,16 +76,6 @@ def no_capture(what: str) -> None:
     """Raise inside a CUDA graph capture: builds and binds run eagerly."""
     if torch.cuda.is_current_stream_capturing():
         raise RuntimeError(f"DeepSeek-V4 monokernels: {what} inside a graph capture")
-
-
-def _ensure_writable_flydsl_cache() -> None:
-    """Point FlyDSL at a writable cache (aiter sets a read-only one)."""
-    cur = os.environ.get("FLYDSL_RUNTIME_CACHE_DIR")
-    if cur and os.access(cur, os.W_OK):
-        return
-    path = Path.home() / ".flydsl" / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    os.environ["FLYDSL_RUNTIME_CACHE_DIR"] = str(path)
 
 
 def shape_dims(cfg) -> dict:
@@ -230,7 +219,7 @@ class Dsv4MonoRunner:
         c_rings: dict,
         tokens_per_request: int,
     ) -> None:
-        _ensure_writable_flydsl_cache()
+        ensure_writable_flydsl_cache()
         self.tp, self.rank, self.group, self.device = tp, rank, cpu_group, device
         self.layers = layers
         self.spec_steps = spec_steps
